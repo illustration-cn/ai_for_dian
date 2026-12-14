@@ -1,0 +1,9 @@
+Traceback (most recent call last):
+  File "E:\student_project\app.py", line 14, in <module>
+    main()
+  File "E:\student_project\app.py", line 7, in main
+    rows = load_scores(Path("score.csv"))
+  File "E:\student_project\score_reader.py", line 7, in load_scores
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
+FileNotFoundError: [Errno 2] No such file or directory: 'score.csv'
+

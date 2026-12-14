@@ -1,0 +1,1569 @@
+{
+  "schema_version": "1.0",
+  "source_file": "data/tasks.jsonl",
+  "source_task_count": 140,
+  "decomposition_method": "human_reviewed_semantic_atomic",
+  "status": "integrated_into_tasks_jsonl",
+  "notes": [
+    "本文件的必答项已整合到data/tasks.jsonl，并是后续审计的唯一必答项来源。",
+    "必答项按语义原子拆分，数量不限制为五个；五个是Rubric维度数而非必答项上限。",
+    "背景、受众和限制条件仅在会实质影响合格答案时保留为必答项。"
+  ],
+  "tasks": [
+    {
+      "task_id": "Q001",
+      "task": "我刚加入研发团队，很多组的名字和研究方向都不太懂。你能用简单一点的语言介绍各个组主要在做什么吗？最好每个组都举一个生活中能理解的应用例子。",
+      "proposed_required_answer_elements": [
+        "用简单语言介绍Dian研发团队各小组的主要研究内容",
+        "为Dian研发团队每个小组给出一个生活化应用例子"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q002",
+      "task": "我目前只会一点 Python，对机器学习、计算机网络和嵌入式都不太熟悉。如果想参与团队项目，需要先补充哪些共同的基础知识？请按照学习的重要程度帮我排序。",
+      "proposed_required_answer_elements": [
+        "列出参与团队项目所需的共同基础知识",
+        "结合仅会少量Python且不熟悉机器学习、网络和嵌入式的基础进行说明",
+        "按学习重要程度排序"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q003",
+      "task": "我对人工智能比较感兴趣，但不知道 LightAI、Intel、犀牛鸟视频方向和 WiFi4AI 有什么区别。能不能从日常工作内容、要学习的知识和适合什么样的学生三个方面帮我比较？",
+      "proposed_required_answer_elements": [
+        "比较LightAI、Intel、犀牛鸟视频方向和WiFi4AI",
+        "比较LightAI、Intel、犀牛鸟视频方向和WiFi4AI的日常工作内容",
+        "比较LightAI、Intel、犀牛鸟视频方向和WiFi4AI需要学习的知识",
+        "比较LightAI、Intel、犀牛鸟视频方向和WiFi4AI适合的学生类型"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q004",
+      "task": "请帮我查找适合大学低年级学生的 Python、Linux、Git 和机器学习入门教程，优先推荐免费、内容比较完整的资料。请附上网址，并告诉我应该按什么顺序学习。",
+      "proposed_required_answer_elements": [
+        "推荐适合大学低年级学生的Python入门教程",
+        "推荐适合大学低年级学生的Linux入门教程",
+        "推荐适合大学低年级学生的Git入门教程",
+        "推荐适合大学低年级学生的机器学习入门教程",
+        "优先选择免费且内容完整的Python、Linux、Git和机器学习资料",
+        "为推荐的Python、Linux、Git和机器学习资料分别附上网址",
+        "给出Python、Linux、Git和机器学习资料的学习顺序"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q005",
+      "task": "我每周学习时间不多，希望一个月内具备参与简单项目任务的能力。请帮我制定一个四周学习计划。",
+      "proposed_required_answer_elements": [
+        "制定四周学习计划",
+        "计划目标是在一个月内具备参与简单项目任务的能力",
+        "计划适配每周学习时间不多的限制"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q006",
+      "task": "你给我的计划太复杂了，能不能简化一点？",
+      "proposed_required_answer_elements": [
+        "在保留原计划核心目标的前提下简化计划",
+        "结合已提供的计划内容给出简化版本"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q007",
+      "task": "我想了解 LightAI 小组。AI Agent 又是什么？如果我想参与 AI 学习平台开发，应该先学 Python、Web 开发还是大模型知识？能帮我安排一个入门顺序吗？",
+      "proposed_required_answer_elements": [
+        "介绍LightAI小组",
+        "解释AI Agent",
+        "比较Python、Web开发和大模型知识的学习优先级",
+        "给出参与AI学习平台开发的学习Python、Web 开发、大模型知识的入门顺序"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q008",
+      "task": "LLM和Agent的区别是什么？",
+      "proposed_required_answer_elements": [
+        "解释LLM是什么",
+        "解释Agent是什么",
+        "说明LLM与Agent的核心区别"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q009",
+      "task": "小安大模型小组为什么能判断电单车有没有停在规定位置？这里面会用到哪些技术？如果我想做这个方向，需要学习地图定位、数学知识还是图像识别？",
+      "proposed_required_answer_elements": [
+        "解释小安大模型小组如何判断电单车是否停在规定位置",
+        "说明电单车停车位置判断任务涉及的技术",
+        "比较地图定位、数学知识和图像识别对参与电单车停车判断方向的学习必要性",
+        "给出参与小安大模型小组电单车停车判断方向的学习建议"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q010",
+      "task": "Intel 小组研究的内容比较多，我有些分不清大语言模型、计算机视觉、AI-Infra 和无线通信。你能分别解释它们是什么，并告诉我各方向需要学习哪些基础课程吗？如果我还没确定方向，先学什么比较通用？",
+      "proposed_required_answer_elements": [
+        "解释大语言模型方向",
+        "解释计算机视觉方向",
+        "解释AI-Infra方向",
+        "解释无线通信方向",
+        "列出大语言模型、计算机视觉、AI-Infra和无线通信方向各自所需的基础课程",
+        "给出尚未确定大语言模型、计算机视觉、AI-Infra或无线通信方向时应优先学习的通用基础"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q011",
+      "task": "我知道视频可以通过网络传输，但为什么视频传输还要研究 AI 和视觉模型？",
+      "proposed_required_answer_elements": [
+        "解释视频传输为何需要AI",
+        "解释视频传输为何需要视觉模型",
+        "说明网络传输与视频内容理解之间的关系"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q012",
+      "task": "告诉我从 Python、OpenCV、视频编码到 VLM 应该如何逐步学习。",
+      "proposed_required_answer_elements": [
+        "给出Python到OpenCV的学习路径",
+        "给出OpenCV到视频编码的学习路径",
+        "给出视频编码到VLM的学习路径",
+        "说明Python、OpenCV、视频编码和VLM整体循序渐进的学习顺序"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q013",
+      "task": "我想了解无人机如何自动探索未知环境。无人机是怎么知道自己在哪里、前面有没有障碍物的？如果我没有真正的无人机，可以先学习哪些知识？有没有适合新手的无人机仿真软件和教程？",
+      "proposed_required_answer_elements": [
+        "解释无人机如何在未知环境中定位自身",
+        "解释无人机如何感知前方障碍物",
+        "列出没有真实无人机时可先学习的知识",
+        "推荐适合新手的无人机仿真软件",
+        "为推荐的每款无人机仿真软件提供入门教程"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q014",
+      "task": "我对智慧医疗方向有点兴趣。一个结合大模型的医疗学习网站一般有哪些功能？如果我是零基础，应该先学习前端、后端还是大模型 API？",
+      "proposed_required_answer_elements": [
+        "介绍结合大模型的医疗学习网站常见功能",
+        "比较零基础学习前端、后端和大模型API的优先级",
+        "给出学习顺序"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q015",
+      "task": "请给我推荐一个适合练习的简单 Web 项目。",
+      "proposed_required_answer_elements": [
+        "推荐一个适合练习的简单Web项目",
+        "说明项目适合初学者实践的范围"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q016",
+      "task": "什么是声场？声音能像温度一样在三维空间中可视化吗？解释声场分布，并告诉我学习这个方向需要哪些数学、物理和编程基础。",
+      "proposed_required_answer_elements": [
+        "解释声场",
+        "说明声音能否像温度一样在三维空间可视化",
+        "解释声场分布",
+        "列出学习三维声场方向所需的数学基础",
+        "列出学习三维声场方向所需的物理基础",
+        "列出学习三维声场方向所需的编程基础"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q017",
+      "task": "FPGA 是什么？它和单片机有什么区别？我只学过一点 C 语言，没有学过数字电路。如果想使用高云 FPGA 开发板，应该先学习哪些知识？",
+      "proposed_required_answer_elements": [
+        "解释FPGA",
+        "比较FPGA与单片机",
+        "针对仅学过少量C且未学数字电路的基础制定前置学习内容",
+        "给出使用高云FPGA开发板前的学习顺序"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q018",
+      "task": "数字孪生是什么？电网数字孪生小组主要需要做哪些工作？我想知道制作一个简单的变电站三维场景需要学习什么软件和编程知识。",
+      "proposed_required_answer_elements": [
+        "解释数字孪生",
+        "介绍电网数字孪生小组的主要工作",
+        "列出制作简单变电站三维场景所需软件",
+        "列出所需编程知识"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q019",
+      "task": "人可以通过声音辨认说话的人，那么电脑怎么通过声音判断变压器有没有故障？请解释一下声音识别的基本过程。如果想做一个简单的声音分类程序，需要先学习 Python 的哪些库？",
+      "proposed_required_answer_elements": [
+        "解释电脑通过声音判断变压器故障的原理",
+        "说明声音识别的基本过程",
+        "列出实现简单声音分类程序所需的Python库"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q020",
+      "task": "机器人小组主要会使用哪些编程语言和软件？ROS 2 是什么，为什么学习机器人经常会接触它？如果我现在没有机器人设备，可以通过哪些仿真练习来入门？",
+      "proposed_required_answer_elements": [
+        "列出机器人小组常用编程语言",
+        "列出机器人小组常用软件",
+        "解释ROS 2",
+        "解释机器人学习为何常接触ROS 2",
+        "推荐无机器人设备时可用的仿真入门练习"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q021",
+      "task": "HN 小组研究的是特殊材料自动化制备过程中的动作仿真和评估。我不太理解这项工作具体是什么。你能举一个例子解释数字孪生如何模拟和检查动作吗？我应该先学习哪些知识？",
+      "proposed_required_answer_elements": [
+        "用具体例子解释HN小组的工作",
+        "解释数字孪生如何模拟关键动作",
+        "解释数字孪生如何检查或评估动作",
+        "列出入门所需知识"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q022",
+      "task": "WiFi4AI 是研究利用 AI 改善 Wi-Fi，还是研究怎样让 Wi-Fi 更适合运行 AI 应用？如果想加入这个组，需要从哪些计算机网络知识开始学习？",
+      "proposed_required_answer_elements": [
+        "区分用AI改善Wi-Fi与让Wi-Fi承载AI应用两类研究目标",
+        "说明WiFi4AI的研究侧重",
+        "列出加入WiFi4AI组应先学习的计算机网络知识"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q023",
+      "task": "Wi-Fi 8 和 Wi-Fi 9 是什么研究方向？它们与现在的 Wi-Fi 有什么关系？ns-3 又是什么软件？我没有学习过网络协议，应该先学习哪些内容才能看懂简单的 ns-3 仿真程序？请区分已经确定的协议内容和仍处于研究或标准化阶段的内容。",
+      "proposed_required_answer_elements": [
+        "解释Wi-Fi 8研究方向",
+        "解释Wi-Fi 9研究方向",
+        "说明Wi-Fi 8和Wi-Fi 9与当前Wi-Fi的关系",
+        "解释ns-3",
+        "为零协议基础者列出阅读简单ns-3程序的前置知识",
+        "区分Wi-Fi 8和Wi-Fi 9已确定的协议内容与仍处于研究或标准化阶段的内容"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q024",
+      "task": "要参与WiFi8&9组内的工作，我需要学习哪些协议？",
+      "proposed_required_answer_elements": [
+        "列出参与WiFi 8与WiFi 9组工作需要学习的协议",
+        "说明协议学习的优先顺序"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q025",
+      "task": "什么是零信任？为什么多个 AI Agent 互相通信还需要验证身份？告诉我想学习这个方向需要掌握哪些网络安全知识。",
+      "proposed_required_answer_elements": [
+        "解释零信任",
+        "解释多个AI Agent通信为何需要身份验证",
+        "列出学习零信任与多Agent安全通信所需的网络安全知识"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q026",
+      "task": "Mesh 网络和普通路由器有什么区别？什么叫漫游？如果要研究这个方向，我应该先学习哪些基础知识？",
+      "proposed_required_answer_elements": [
+        "比较Mesh网络与普通路由器网络",
+        "解释Wi-Fi漫游",
+        "列出研究Mesh网络与Wi-Fi漫游所需的基础知识"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q027",
+      "task": "看完这些介绍后，我发现很多小组都需要 Python、Linux 和计算机网络知识。你能帮我总结各小组共同需要的技能和特有技能吗？如果希望以后换研究方向时也能用上，现在应该优先学习哪些内容？",
+      "proposed_required_answer_elements": [
+        "总结各小组共同需要的技能",
+        "总结各小组各自特有的技能",
+        "以跨方向可迁移性为目标给出优先学习顺序"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q028",
+      "task": "帮我总结如何用git管理代码。",
+      "proposed_required_answer_elements": [
+        "总结使用Git管理代码的核心流程",
+        "覆盖常用版本控制操作与协作方式"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q029",
+      "task": "现在我主要使用Windows，告诉我我该如何从零配置Linux，给出所需链接。",
+      "proposed_required_answer_elements": [
+        "给出Windows用户从零配置Linux的可执行步骤",
+        "说明可选配置方式",
+        "提供所需官方或可靠链接"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q030",
+      "task": "Linux有哪些常用命令？",
+      "proposed_required_answer_elements": [
+        "列出Linux常用命令",
+        "解释各命令的典型用途",
+        "给出基本使用示例"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q031",
+      "task": "我想学习机器学习，但还不理解模型是怎么训练出来的。用 Python 的 scikit-learn 带我完成一个最简单的分类任务。请逐行解释代码。",
+      "proposed_required_answer_elements": [
+        "解释机器学习模型如何训练",
+        "使用Python和scikit-learn完成最简单的分类任务",
+        "提供可运行代码",
+        "逐行解释代码"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q032",
+      "task": "我想学习如何在 Python 程序中调用大语言模型。请解释 API 是什么，然后写一个最简单的聊天程序示例。",
+      "proposed_required_answer_elements": [
+        "解释API",
+        "说明如何在Python中调用大语言模型",
+        "提供Python调用大语言模型的最简单聊天程序",
+        "说明运行所需配置与依赖"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q033",
+      "task": "我想做一个与停车区域判断有关的小练习。请用 Python 画一个矩形停车区，再随机生成几个点，用不同颜色标出区域内外的点。请先给我最简单的版本，不要使用太复杂的地图工具。",
+      "proposed_required_answer_elements": [
+        "用Python绘制矩形停车区",
+        "随机生成若干点",
+        "用不同颜色区分区域内外点",
+        "提供最简单可运行版本",
+        "不使用复杂地图工具"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q034",
+      "task": "我想用 Python 处理视频，但还没有接触过 OpenCV。请帮我写一个读取本地视频并显示基本信息的程序，例如视频宽度、高度、帧数和时长。请解释每行代码的作用，并告诉我如何更换视频文件。",
+      "proposed_required_answer_elements": [
+        "提供OpenCV读取本地视频的程序",
+        "输出视频宽度",
+        "输出视频高度",
+        "输出视频帧数",
+        "计算并输出视频时长",
+        "逐行解释代码",
+        "说明如何更换视频文件"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q035",
+      "task": "我要怎么学习OpenCV？",
+      "proposed_required_answer_elements": [
+        "给出OpenCV学习路线",
+        "推荐循序渐进的练习内容"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q036",
+      "task": "我想尝试 Web 开发。请帮我写一个简单的医学知识学习网页，上面有标题、搜索框和几个知识卡片。告诉我需要使用哪些语言，并告诉我如何在浏览器中运行。暂时不需要连接大模型。",
+      "proposed_required_answer_elements": [
+        "提供包含标题的医学知识学习网页",
+        "提供搜索框",
+        "提供若干知识卡片",
+        "说明需要使用的语言",
+        "说明如何在浏览器运行",
+        "暂不连接大模型"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q037",
+      "task": "Go语言有什么特点？起什么作用？我要怎么学习Go语言？",
+      "proposed_required_answer_elements": [
+        "说明Go语言的特点",
+        "说明Go语言的用途",
+        "给出Go语言学习路线"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q038",
+      "task": "我想理解声音距离声源越远通常越弱的现象。请使用 Python 绘制一个简单的距离与声压级关系图，先说明假设条件，再解释横轴、纵轴代表什么。告诉我每个参数代表什么，怎么进行更改。",
+      "proposed_required_answer_elements": [
+        "先说明距离与声压级关系的假设条件",
+        "用Python绘制距离与声压级关系图",
+        "解释横轴",
+        "解释纵轴",
+        "解释每个参数",
+        "说明如何修改参数"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q039",
+      "task": "我想学习用 Python 绘制一个简单的电网设备连接图。假设有两个变压器和几个其他设备，请用 NetworkX 创建节点与连线，并解释代码是怎样表示设备之间关系的。",
+      "proposed_required_answer_elements": [
+        "用NetworkX创建两个变压器和若干其他电网设备节点",
+        "用NetworkX创建表示电网设备连接关系的连线",
+        "提供可运行的NetworkX Python代码",
+        "解释NetworkX代码如何表示电网设备之间的关系"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q040",
+      "task": "我还没有学习过信号处理。请教我用 Python 读取一个 WAV 音频文件，画出声音的波形图，并解释波形的横轴和纵轴表示什么。然后帮我添加一段简单的代码，计算音频时长。",
+      "proposed_required_answer_elements": [
+        "用Python读取WAV音频",
+        "绘制声音波形图",
+        "解释波形横轴",
+        "解释波形纵轴",
+        "添加计算音频时长的代码"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q041",
+      "task": "我想根据 ROS 2 官方教程尝试 turtlesim，但对整个运行过程不熟悉。请一步步告诉我应该安装什么、运行哪些命令，以及如何控制屏幕中的小乌龟移动。每一步请说明预期看到的结果。",
+      "proposed_required_answer_elements": [
+        "依据ROS 2官方教程说明运行turtlesim所需的安装内容",
+        "逐步给出运行turtlesim的命令",
+        "说明如何控制turtlesim中的小乌龟移动",
+        "为安装、启动和控制turtlesim的每一步说明预期结果"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q042",
+      "task": "我想尝试使用 ns-3，但目前只会一点 C++。请参考官方入门教程，告诉我如何选择适合的版本、安装环境并运行第一个示例。请解释运行时输出的信息代表什么。",
+      "proposed_required_answer_elements": [
+        "参考ns-3官方入门教程选择合适版本",
+        "说明环境安装步骤",
+        "说明运行第一个示例的步骤",
+        "解释示例运行输出"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q043",
+      "task": "我刚拿到一个团队项目，里面有很多 Python 文件和文件夹，不知道应该先看哪里。请告诉我一般怎样快速了解一个陌生项目。如果我提供项目目录，你能帮我判断入口文件、配置文件和主要功能代码分别在哪里吗？",
+      "proposed_required_answer_elements": [
+        "说明快速理解陌生Python项目的一般方法",
+        "说明如何判断入口文件",
+        "说明如何识别配置文件",
+        "说明如何定位主要功能代码",
+        "说明用户提供目录后可如何进一步分析"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q044",
+      "task": "主文件夹下有如下文件夹：.agents .claude .codex .keel curriculum docs platform和如下文件：.gitignore AGENTS.md CLAUDE.md index.html README.md ，告诉我现在我想了解这个项目怎么实现的应该先看哪个文件或者文件夹？",
+      "proposed_required_answer_elements": [
+        "根据给定目录结构推荐首个阅读文件或文件夹",
+        "给出后续阅读顺序",
+        "解释各推荐项与项目实现的关系"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q045",
+      "task": "https://github.com/datawhalechina/hello-agents告诉我这个github仓库实现了什么内容，我怎么开始学习。",
+      "proposed_required_answer_elements": [
+        "分析hello-agents仓库实现的内容",
+        "给出开始学习hello-agents仓库的步骤",
+        "指出应优先阅读或运行的内容"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q046",
+      "task": "我运行 Python 代码时出现了 ModuleNotFoundError，怎么解决？",
+      "proposed_required_answer_elements": [
+        "解释Python出现ModuleNotFoundError的常见原因",
+        "给出ModuleNotFoundError的逐步排查方法",
+        "给出不同ModuleNotFoundError原因对应的解决办法"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q047",
+      "task": "我有一段 Python 程序，可以读取 CSV 文件并打印数据。现在我想让它只显示指定列，并把处理结果保存到新的 CSV 文件。请在原有代码基础上修改，指出改动的地方，不要完全重写。",
+      "proposed_required_answer_elements": [
+        "读取并理解Q047提供的原有Python程序",
+        "在Q047原程序结构上改为只显示指定列",
+        "把Q047程序的处理结果保存为新CSV",
+        "明确指出Q047原程序的改动位置",
+        "避免完全重写Q047原程序"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q048",
+      "task": "我已经有一个可以输入问题并得到回答的简单聊天程序。现在想让它保存最近五轮对话，应该怎么修改？请尽量保留原来的结构。",
+      "proposed_required_answer_elements": [
+        "在Q048提供的简单聊天程序结构上增加最近五轮对话保存",
+        "说明Q048聊天程序需要修改的数据结构与处理流程",
+        "尽量保留Q048聊天程序的原有结构"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q049",
+      "task": "我写了一个判断点是否在矩形区域内的 Python 程序，但发现当点刚好在边界上时，结果和预期不一致。请帮我找出可能的问题，并教我如何修改判断条件。",
+      "proposed_required_answer_elements": [
+        "分析矩形边界点判断不一致的可能原因",
+        "修改判断条件以明确包含或排除边界",
+        "解释修改后的边界语义"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q050",
+      "task": "我按照教程写了 OpenCV 读取视频的代码，但运行时没有成功打开视频。可能是文件路径或格式的问题。请教我如何一步步检查，并修改代码，让程序在读取失败时显示清楚的错误提示。",
+      "proposed_required_answer_elements": [
+        "逐步排查视频文件路径问题",
+        "逐步排查视频格式或解码支持问题",
+        "修改代码以检测读取失败",
+        "读取失败时输出清晰错误信息"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q051",
+      "task": "我写了一个包含输入框和按钮的简单网页，点击按钮后没有任何反应。告诉我怎么解决，可能是哪里出问题了？",
+      "proposed_required_answer_elements": [
+        "列出网页按钮点击无反应的常见原因",
+        "给出逐步调试方法",
+        "提供相应修复建议"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q052",
+      "task": "我使用 Matplotlib 绘制声音强度变化图，但发现坐标轴上的数值范围不合理。请教我如何检查计算结果、设置坐标轴范围，以及在绘图前打印关键数据帮助定位问题。",
+      "proposed_required_answer_elements": [
+        "说明如何检查声音强度计算结果",
+        "说明如何设置Matplotlib坐标轴范围",
+        "在绘图前打印关键数据辅助定位",
+        "解释数值范围不合理的可能原因"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q053",
+      "task": "我读取多个 WAV 文件时发现，它们的采样率和时长不同，导致后续处理不方便。请解释这些差异为什么会出现，并写一段简单的 Python 程序，把音频转换为统一采样率。请说明转换采样率不等于恢复丢失的声音信息。",
+      "proposed_required_answer_elements": [
+        "解释多个WAV采样率不同的原因",
+        "解释音频时长不同的原因",
+        "提供统一采样率的简单Python程序",
+        "说明重采样不等于恢复已丢失声音信息"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q054",
+      "task": "我收集了一份网络延迟 CSV 数据，想把它画成折线图，但有些数据缺失，导致图像不连续。请帮我用 Pandas 检查缺失数据，分别展示删除缺失值和插值处理的效果，并解释什么时候不能随意插值。",
+      "proposed_required_answer_elements": [
+        "用Pandas检查延迟CSV中的缺失数据",
+        "展示删除缺失值后的绘图效果",
+        "展示插值处理后的绘图效果",
+        "比较两种处理方式",
+        "解释不应随意插值的情形"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q055",
+      "task": "我想模仿 AI 学习平台做一个简单的问答网页。用户输入问题后，页面显示一个模拟的 AI 回答。请先帮我划分需要做的步骤，再带我完成最基础的版本。暂时不需要数据库和复杂的 Agent。",
+      "proposed_required_answer_elements": [
+        "划分简单AI问答网页的实现步骤",
+        "实现用户输入问题的页面",
+        "实现显示模拟AI回答的基础版本",
+        "暂不使用数据库",
+        "暂不引入复杂Agent"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q056",
+      "task": "我想体验一下计算机视觉的实际应用。能不能使用现成的预训练模型，写一个识别图片内容的 Python 示例？请告诉我如何准备图片、安装依赖和运行程序，并解释输出的分类结果是什么意思。",
+      "proposed_required_answer_elements": [
+        "选择现成预训练模型完成图片内容识别",
+        "提供Python示例",
+        "说明如何准备图片",
+        "说明如何安装依赖",
+        "说明如何运行",
+        "解释输出分类结果"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q057",
+      "task": "我暂时没有无人机设备，想先通过简单的 Python 程序了解路径规划。请创建一个二维方格地图，用不同符号表示起点、终点和障碍物，让一个小点自动寻找路线。可以先用简单方法实现，再告诉我以后需要学习什么算法。",
+      "proposed_required_answer_elements": [
+        "创建二维方格地图",
+        "使用Python语言",
+        "用不同符号表示起点、终点和障碍物",
+        "实现自动寻路",
+        "显示路线",
+        "先使用简单算法",
+        "说明后续可学习的路径规划算法"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q058",
+      "task": "我想理解机器人如何按照命令移动。请用 Python 写一个二维平面上的小机器人模拟程序，让它根据“前进、左转、右转”的指令移动，并显示运行轨迹。请帮我解释机器人坐标是怎样变化的。",
+      "proposed_required_answer_elements": [
+        "用Python模拟二维机器人",
+        "支持前进指令",
+        "支持左转指令",
+        "支持右转指令",
+        "显示运行轨迹",
+        "解释坐标与朝向如何变化"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q059",
+      "task": "HN 小组的数字孪生项目需要模拟自动化制备过程中的关键动作。我想先写一个简单的程序，让一个虚拟机械臂按照“移动、抓取、放置”的顺序执行动作，并显示当前步骤。请先使用 Python 文本输出模拟，不需要真正的机械臂模型。",
+      "proposed_required_answer_elements": [
+        "用Python文本输出模拟虚拟机械臂",
+        "按移动、抓取、放置顺序执行",
+        "显示当前步骤",
+        "不依赖真实机械臂模型"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q060",
+      "task": "我刚学完一点 JavaScript，想使用 Three.js 制作一个简单的三维场景。请先教我创建一个地面和几个立方体，把它们当作变电站设备的占位模型，并实现鼠标旋转视角。暂时不需要真实设备模型。",
+      "proposed_required_answer_elements": [
+        "用Three.js创建地面",
+        "创建若干立方体作为设备占位模型",
+        "实现鼠标旋转视角",
+        "说明运行方式",
+        "暂不使用真实设备模型"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q061",
+      "task": "我想做一个声音识别的小实验，但暂时没有变压器声音数据。能否使用公开的普通声音数据或我自己录制的声音，做一个简单的分类练习？请先给出数据准备和最基本的实现步骤，再解释它和实际故障识别有哪些区别。",
+      "proposed_required_answer_elements": [
+        "说明可使用公开普通声音或自录声音进行分类练习",
+        "给出数据准备步骤",
+        "给出最基本实现步骤",
+        "解释练习与真实变压器故障识别的区别"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q062",
+      "task": "我想了解网络性能数据是怎么收集的。请帮我写一个简单的 Python 程序，定时测量到 Cloudflare 公共 DNS 服务器 1.1.1.1 的网络往返延迟，并保存到 CSV 文件。请解释测量结果受到哪些因素影响，以及为什么它不等于完整的 Wi-Fi 性能评估。",
+      "proposed_required_answer_elements": [
+        "编写定时测量到Cloudflare公共DNS服务器1.1.1.1网络往返延迟的Python程序",
+        "将到1.1.1.1的往返延迟测量结果保存为CSV",
+        "解释到1.1.1.1的网络往返延迟测量结果受到哪些因素影响",
+        "说明到1.1.1.1的往返延迟不等于完整Wi-Fi性能评估的原因"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q063",
+      "task": "我想用一个生活化的小程序理解身份认证和权限控制。请用 Python 实现一个简单的用户登录与角色判断示例，例如普通用户只能查看信息、管理员可以修改信息。请解释它与真实的 Agent 身份认证系统有什么联系和区别。",
+      "proposed_required_answer_elements": [
+        "用Python实现简单用户登录",
+        "实现普通用户只能查看信息",
+        "实现管理员可以修改信息",
+        "解释示例与真实Agent身份认证系统的联系",
+        "解释示例与真实系统的区别"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q064",
+      "task": "我想理解手机为什么会从一个 Wi-Fi AP 切换到另一个 AP。请使用 Python 模拟一个人在两个路由器之间移动的过程，并根据简单的信号强度数值决定连接哪个 AP。请绘制移动位置和信号强度的变化图。",
+      "proposed_required_answer_elements": [
+        "用Python模拟人在两个AP之间移动",
+        "用简单信号强度决定连接AP",
+        "绘制位置变化",
+        "绘制两个AP信号强度变化",
+        "体现AP切换过程"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q065",
+      "task": "我刚加入一个项目组，学长给了我项目介绍和部分代码，但我还不知道这个项目要解决什么问题。请告诉我应该从哪些角度理解一个项目，例如研究目标、输入数据、处理过程和最终成果。",
+      "proposed_required_answer_elements": [
+        "说明理解项目研究目标的方法",
+        "说明识别项目输入数据的方法",
+        "说明梳理处理过程的方法",
+        "说明确认最终成果的方法"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q066",
+      "task": "如果我以后想做大模型部署或者计算机视觉，应该先学习 PyTorch 还是先学习 Linux 和模型部署工具？请结合两个方向的实际工作内容，帮我制定不同的入门路线，并说明哪些基础知识是共通的。",
+      "proposed_required_answer_elements": [
+        "说明大模型部署方向的实际工作内容",
+        "说明计算机视觉方向的实际工作内容",
+        "制定大模型部署入门路线",
+        "制定计算机视觉入门路线",
+        "比较PyTorch与Linux及部署工具的学习优先级",
+        "指出两个方向的共同基础"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q067",
+      "task": "我想了解视频传输质量会不会影响 AI 对视频内容的理解。作为初学者，我能不能先使用同一个视频的高清和低清版本，让一个现成的视觉模型分别分析它们？请帮我设计一个简单、可操作的对比实验，并说明需要记录哪些结果。",
+      "proposed_required_answer_elements": [
+        "设计使用同一视频高清与低清版本的对比实验",
+        "使用现成视觉模型分别分析",
+        "给出可操作实验步骤",
+        "列出需要记录的结果",
+        "说明如何保证对比公平"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q068",
+      "task": "如果我要做一个医学知识学习网站，只需要支持知识展示、关键词搜索和简单问答，那么应该先做哪个功能？请帮我把项目拆成几个适合初学者完成的小任务，并说明每一步需要学习什么。",
+      "proposed_required_answer_elements": [
+        "确定医学知识网站的知识展示、关键词搜索和简单问答功能的开发优先级",
+        "把医学知识网站拆成适合初学者的小任务",
+        "说明医学知识网站每个开发任务需要学习的内容"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q069",
+      "task": "我想制作一个简单的三维变电站展示程序，但不知道该使用 Three.js、Unity 还是 Blender。请用容易理解的方式比较它们的用途、学习难度和适用场景。如果我只有 Python 和一点 JavaScript 基础，应该从哪个开始？",
+      "proposed_required_answer_elements": [
+        "比较Three.js、Unity和Blender的用途",
+        "比较Three.js、Unity和Blender的学习难度",
+        "比较Three.js、Unity和Blender的适用场景",
+        "结合Python和少量JavaScript基础推荐三维变电站展示程序的起点",
+        "以制作简单三维变电站展示程序为工具选择目标"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q070",
+      "task": "我还没有做过网络仿真实验。如果我想观察连接到一个 AP 的设备数量增加后，网络速度会怎样变化，应该怎么设计一个最简单的实验？请先讲清楚实验目的、需要改变的条件和需要记录的结果，再告诉我后续怎样用 ns-3 实现。",
+      "proposed_required_answer_elements": [
+        "说明设备数增加实验的目的",
+        "明确需要改变的条件",
+        "明确需要保持不变的条件",
+        "列出需要记录的结果",
+        "说明后续用ns-3实现的步骤"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q071",
+      "task": "我想加入 LightAI 小组，但目前只会基础 Python。请让一个 Agent 帮我分析需要掌握的知识，一个 Agent 帮我查找免费学习资料，另一个 Agent 帮我制定四周学习计划，最后整合成一份适合初学者的学习安排。",
+      "proposed_required_answer_elements": [
+        "呈现知识需求分析Agent的结果",
+        "呈现免费学习资料查找Agent的结果",
+        "呈现四周学习计划Agent的结果",
+        "整合为适合仅会基础Python的初学者安排"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q072",
+      "task": "我想学习 OpenCV，但不知道从哪里开始。请让不同的 Agent 分别负责解释 OpenCV 的用途、查找入门教程以及设计一个读取图片的小练习，最后帮我整理出一套学习顺序，并说明完成练习后应该会哪些操作。",
+      "proposed_required_answer_elements": [
+        "呈现OpenCV用途讲解Agent产出的OpenCV用途说明",
+        "呈现资料查找Agent提供的OpenCV入门教程",
+        "呈现练习设计Agent产出的读取图片练习",
+        "整理OpenCV用途、教程和读取图片练习的学习顺序",
+        "由不同Agent分别完成OpenCV用途讲解、教程查找和读取图片练习设计",
+        "说明完成OpenCV读取图片练习后应掌握的操作"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q073",
+      "task": "我想写一个 Python 程序，读取 CSV 文件并画出折线图。请先让一个 Agent 帮我分析需求，另一个 Agent 生成代码，再让测试 Agent 检查代码能否运行。如果出现问题，请根据测试反馈修改代码。",
+      "proposed_required_answer_elements": [
+        "呈现需求分析Agent对CSV折线图程序的需求分析",
+        "提供代码生成Agent产出的读取CSV并绘制折线图代码",
+        "呈现测试Agent对CSV折线图代码的可运行性检查",
+        "若测试发现问题则按测试反馈修正CSV折线图代码",
+        "由不同Agent分别完成需求分析、代码生成和运行测试",
+        "交付最终可运行的CSV折线图程序"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q074",
+      "task": "我在运行一个 Python 项目时遇到了报错，希望通过多个 Agent 协作完成一次性故障诊断。请设计并实现一个基于 Python 的多 Agent 自动化诊断系统，由环境诊断 Agent、依赖诊断 Agent、代码诊断 Agent 和汇总 Agent 共同完成任务。其中，环境诊断 Agent 负责检查 Python 版本、虚拟环境、文件路径及权限等潜在问题；依赖诊断 Agent 负责分析第三方库缺失、依赖版本冲突以及模块导入异常；代码诊断 Agent 负责检查语法错误、变量异常、类型错误及程序逻辑问题；汇总 Agent 负责收集其他 Agent 的分析结果，对可能的故障原因进行综合评估，并按照发生可能性和修复优先级进行排序。系统需要能够自动读取指定 Python 项目目录和错误日志，完成故障识别、原因分析和解决方案生成，在整个执行过程中不需要用户进行额外操作，也不需要实际修改或修复原项目。最终生成一份完整的 JSON 格式诊断报告，包含错误类型、可能原因、诊断依据、修复建议及优先级等信息。要求程序具有清晰的模块划分、明确的输入输出、合理的异常处理机制，能够独立运行，并提供示例错误日志和运行方式，以便后续进行功能测试和结果验证。。",
+      "proposed_required_answer_elements": [
+        "实现基于Python的多Agent自动诊断系统",
+        "实现环境诊断Agent并检查版本、虚拟环境、路径和权限",
+        "实现依赖诊断Agent并检查缺库、版本冲突和导入异常",
+        "实现代码诊断Agent并检查语法、变量、类型和逻辑问题",
+        "实现汇总Agent并综合排序原因与修复优先级",
+        "自动读取指定项目目录和错误日志",
+        "全程无需用户额外操作",
+        "不得实际修改原项目",
+        "生成包含错误类型、可能原因、诊断依据、修复建议和优先级的JSON报告",
+        "提供清晰模块划分和明确输入输出",
+        "提供合理异常处理并可独立运行",
+        "提供示例错误日志和运行方式"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q075",
+      "task": "我想学习如何开发简单的 AI 问答网页，但不想一次看到大量代码。请把任务分成“网页界面、Python 后端、简单问答、前后端连接”几个大点。每个点都要给我提供代码并解释代码、检查运行结果。",
+      "proposed_required_answer_elements": [
+        "按网页界面、Python后端、简单问答、前后端连接四部分拆分任务",
+        "每部分提供代码",
+        "解释每部分代码",
+        "检查每部分运行结果",
+        "控制单次代码量避免一次展示过多"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q076",
+      "task": "之前你给我安排了一个 Python 学习计划，但我发现自己在函数和文件操作部分掌握得不好。请根据这一情况调整后续学习安排，减少暂时不需要的高级内容，并提供更基础的例子和练习题。",
+      "proposed_required_answer_elements": [
+        "根据函数和文件操作薄弱调整后续计划",
+        "加强函数基础内容",
+        "加强文件操作基础内容",
+        "减少暂时不需要的高级内容",
+        "提供更基础的例子",
+        "提供练习题"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q077",
+      "task": "我还没决定加入声纹识别组还是犀牛鸟视频方向。请让两个学习规划 Agent 分别介绍这两个方向需要学习的 Python 库、机器学习知识和入门项目，再让一个总结 Agent 帮我比较它们的学习难度与共同基础。",
+      "proposed_required_answer_elements": [
+        "由一个学习规划Agent介绍声纹识别方向所需Python库、机器学习知识和入门项目",
+        "由另一个学习规划Agent介绍犀牛鸟视频方向所需Python库、机器学习知识和入门项目",
+        "由总结Agent比较声纹识别与犀牛鸟视频方向的学习难度",
+        "由总结Agent归纳声纹识别与犀牛鸟视频方向的共同基础",
+        "由不同Agent分别完成两个方向的规划与最终比较总结"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q078",
+      "task": "我完成了一个小型 Python 项目，但不确定代码质量怎么样。请让代码检查 Agent 找出容易理解和需要修改的地方，让测试 Agent 设计几个测试用例，再让教学 Agent 用初学者能够理解的语言解释修改建议。请优先保留我自己的实现思路。",
+      "proposed_required_answer_elements": [
+        "由代码检查Agent基于Q078提供的项目代码检查代码质量",
+        "由代码检查Agent指出Q078代码中容易理解和可保留的部分",
+        "由代码检查Agent指出Q078代码中需要修改的部分",
+        "由测试Agent为Q078代码设计若干测试用例",
+        "由教学Agent用初学者能理解的语言解释Q078代码修改建议",
+        "由不同Agent分别完成代码检查、测试设计和教学解释",
+        "优先保留Q078代码原有的实现思路"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q079",
+      "task": "我发现声纹识别和 3D 声场都与声音有关。能不能先帮我分析它们有什么共同的基础知识，再设计一个简单的小项目，例如读取声音文件、分析声音大小并绘制图表？请让学习 Agent 和编程 Agent 分工完成，避免引入暂时用不到的复杂算法。",
+      "proposed_required_answer_elements": [
+        "分析声纹识别与3D声场的共同基础知识",
+        "设计读取声音文件的小项目",
+        "实现声音大小分析",
+        "实现图表绘制",
+        "体现学习Agent与编程Agent的分工产物",
+        "避免复杂且暂时无用的算法"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q080",
+      "task": "解释双编码器模型",
+      "proposed_required_answer_elements": [
+        "解释双编码器模型的结构",
+        "说明双编码器的训练或匹配方式",
+        "给出典型用途"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q081",
+      "task": "chain-of-thought prompting是什么",
+      "proposed_required_answer_elements": [
+        "解释chain-of-thought prompting",
+        "说明chain-of-thought prompting的基本用法",
+        "说明chain-of-thought prompting的适用场景与局限"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q082",
+      "task": "https://www.nature.com/articles/s41467-024-53081-z帮我分析一下这个文章",
+      "proposed_required_answer_elements": [
+        "阅读指定Nature文章",
+        "总结研究问题与核心方法",
+        "总结主要结果",
+        "分析贡献与局限"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q083",
+      "task": "现在我要完成一个创新点：面向教学场景的Agent Runtime运行环境。要怎么实现不同学生间的环境隔离？agent跟环境之间怎么进行信息交互？",
+      "proposed_required_answer_elements": [
+        "提出面向教学场景的Agent Runtime实现方案",
+        "说明面向教学场景的Agent Runtime如何实现不同学生之间的环境隔离",
+        "说明Agent与教学运行环境之间的信息交互机制",
+        "指出面向教学场景的Agent Runtime方案的创新点"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q084",
+      "task": "仔细告诉我agent runtime到底是怎么运作的，不要掺杂太多流程图，尽量用文字描述。",
+      "proposed_required_answer_elements": [
+        "详细解释Agent Runtime的运行机制",
+        "重点使用文字描述",
+        "避免加入过多流程图"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q085",
+      "task": "阐释一下DAG分析的作用，我最终需要一个JSON输出模块，图如何在其中表示？",
+      "proposed_required_answer_elements": [
+        "解释DAG分析的作用",
+        "说明DAG图结构在最终JSON输出模块中的表示方式"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q086",
+      "task": "这部分的任务应当是给LLM提示词，进行一轮调用，提示词中需要提供特征判定标准和代表性案例，同时告知LLM输出格式。这部分流程中Plan-and-Solve思路要怎么参与实现？以及在把JSON传给接下来的router前，我需要对LLM的输出进行进一步的处理吗？",
+      "proposed_required_answer_elements": [
+        "设计特征判定任务的一轮LLM调用提示词结构",
+        "在特征判定提示词中提供特征判定标准",
+        "在特征判定提示词中提供代表性案例",
+        "在特征判定提示词中规定LLM输出格式",
+        "说明Plan-and-Solve如何参与特征判定的一轮LLM调用流程",
+        "说明特征判定JSON传给router前是否需要进一步处理",
+        "列出特征判定JSON传给router前必要的输出校验或规范化步骤"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q087",
+      "task": "什么是数字基带信号？",
+      "proposed_required_answer_elements": [
+        "解释数字基带信号",
+        "说明数字基带信号的关键特征",
+        "给出数字基带信号的直观例子"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q088",
+      "task": "窄带噪声和非窄带噪声经历带通滤波后的区别 结合图讲解 通俗易懂",
+      "proposed_required_answer_elements": [
+        "解释窄带噪声通过带通滤波后的表现",
+        "解释非窄带噪声通过带通滤波后的表现",
+        "比较窄带噪声与非窄带噪声通过带通滤波后的差异",
+        "结合图示讲解带通滤波后的噪声差异",
+        "使用通俗语言讲解带通滤波后的噪声差异"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q089",
+      "task": "你知道《反脆弱》这本书吗？",
+      "proposed_required_answer_elements": [
+        "介绍《反脆弱》",
+        "概括核心观点"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q090",
+      "task": "CSMA/CA和CD的本质区别是什么？",
+      "proposed_required_answer_elements": [
+        "解释CSMA/CA的机制",
+        "解释CSMA/CD的机制",
+        "比较CSMA/CA与CSMA/CD的本质区别"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q091",
+      "task": "有什么工具可以让我在本地人工画框的？",
+      "proposed_required_answer_elements": [
+        "推荐可在本地人工画框的工具",
+        "比较工具的适用场景与上手成本"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q092",
+      "task": "现在我先说明一下我们接下来要实现的功能：1、之前提到的自动曝光调节功能；2、拍照功能和录像功能，这两个功能生成的图片或者视频都存在sd卡中；3、新的菜单，现有的菜单功能包括帧率选择和显示方式选择，我们需要加入两个和这两个并列的功能，一个是拍照/录像模式切换，一个是风格切换；4、最新的按键功能，将SW5的功能改为开始/停止录像键和拍照模式的快门键，剩余按键的功能不变。现在你需要悉知以上计划，并对你关于功能不清楚的地方提出疑问",
+      "proposed_required_answer_elements": [
+        "复述并确认自动曝光调节计划",
+        "确认拍照、录像及图片和视频存入SD卡的计划",
+        "确认菜单新增拍照与录像模式切换功能",
+        "确认菜单新增风格切换功能",
+        "确认SW5改为录像开始停止键及拍照快门键",
+        "确认除SW5外其余按键功能保持不变",
+        "针对自动曝光、拍照录像、菜单和按键计划中不清楚之处提出具体问题"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q093",
+      "task": "现在经过老师确认，我们的机载电脑只能实现将图像传回地面站的功能 ，而我们的选题将全程围绕地面站的识别来展开。地面站最终实现的功能是，1、三架无人机跑路径形成高楼的建模，包括窗户，窗户建模上面需要显示窗户的状态，即有人、无人和不确定，点击窗户能够显示该窗口最近的若干关键帧（正对窗户）；2、地面站另设一个显示页面，可以显示三架无人机的实时视频，点击切换按键可以切换不同无人机的画面。你需要做的是，不关注无人机执飞细节以及地面站建模的相关内容，只需要关注视频回传和地面站任务识别这两部分的工作，根据之前我们确定过的工程训练开题规范，将这两部分工作合理地分为两个选题，要求在项目要求的基础上增加创新点，要求每个选题都能在一个学期内完成。你需要借鉴范例ppt的思路框架。创新点的设置可以参考我们之前的对话。你只需要给出选题以及要点的介绍，暂时不需要给出具体的解决方案。写在一个md文件中，命名为选题参考。",
+      "proposed_required_answer_elements": [
+        "将视频回传工作划分为一个学期内可完成的选题",
+        "将地面站任务识别工作划分为另一个一学期选题",
+        "不涉及无人机执飞细节",
+        "不涉及地面站建模实现",
+        "在项目要求基础上为每个选题增加创新点",
+        "借鉴范例PPT的思路框架",
+        "仅给出选题及要点介绍",
+        "暂不提供具体解决方案",
+        "写入名为“选题参考”的Markdown文件"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q094",
+      "task": "我的华硕电脑有这么多次掉电记录，但是实际并没有强制关机，我想知道omarchy将什么情况作为掉电？",
+      "proposed_required_answer_elements": [
+        "读取并分析Q094提供的Omarchy掉电记录",
+        "解释Omarchy判定掉电的条件",
+        "解释为何没有强制关机仍可能产生Omarchy掉电记录",
+        "区分Omarchy掉电记录中有证据的结论与待核实推测"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q095",
+      "task": "现在ns3连Wi-Fi7都没有完全实现建模对吗？那Wi-Fi8呢？",
+      "proposed_required_answer_elements": [
+        "核实ns-3对Wi-Fi 7的当前建模状态",
+        "核实ns-3对Wi-Fi 8的当前建模状态",
+        "区分完全实现、部分实现与尚未实现"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q096",
+      "task": "ns3现在的3GPP里面不是已经有beamforming了吗？",
+      "proposed_required_answer_elements": [
+        "核实ns-3当前3GPP模块是否已有beamforming",
+        "说明已有功能的范围与限制"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q097",
+      "task": "毫米波波束管理相关部分，Wi-Fi和5G是否也有差异？",
+      "proposed_required_answer_elements": [
+        "比较Wi-Fi与5G的毫米波波束管理",
+        "说明Wi-Fi与5G毫米波波束管理在协议、流程或场景上的关键差异"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q098",
+      "task": "意大利时间下午三点是北京时间多少,早上九点呢？",
+      "proposed_required_answer_elements": [
+        "将意大利时间15:00换算为北京时间",
+        "将意大利时间09:00换算为北京时间",
+        "说明夏令时与冬令时可能导致的差异"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q099",
+      "task": "BSRP Trigger是什么？",
+      "proposed_required_answer_elements": [
+        "解释BSRP Trigger",
+        "说明BSRP Trigger所属的协议场景与用途"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q100",
+      "task": "STA 根据本地收发活动计算保护截止时刻。这个是草案里面规定的吗？",
+      "proposed_required_answer_elements": [
+        "依据Q100提供的协议草案核查STA按本地收发活动计算保护截止时刻是否有明文规定",
+        "指出Q100协议草案中支持结论的具体条款或证据",
+        "区分Q100协议草案原文、条款解释与推断"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q101",
+      "task": "我在看一篇讲RAG的文章，里面一直提到embedding和向量数据库，这两个东西分别是什么？能不能用一个简单例子解释它们怎么配合？",
+      "proposed_required_answer_elements": [
+        "解释embedding",
+        "解释向量数据库",
+        "用简单例子说明embedding与向量数据库如何配合"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q102",
+      "task": "我在GitHub上看到一个Agent项目，README里写了很多工具和框架，我应该怎么判断哪些部分需要先学，哪些可以暂时跳过？",
+      "proposed_required_answer_elements": [
+        "给出阅读Agent项目README的方法",
+        "说明如何判断应优先学习的工具与框架",
+        "说明如何判断可暂时跳过的部分"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q103",
+      "task": "论文中提到ablation study，这是什么实验？如果我还没有做过科研，应该怎么看懂一张消融实验表？",
+      "proposed_required_answer_elements": [
+        "解释ablation study",
+        "说明消融实验的目的",
+        "教科研新手阅读消融实验表"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q104",
+      "task": "我经常看到模型参数量7B、13B以及FP16、INT8这些词，它们分别表示什么？会影响模型部署需要的电脑配置吗？",
+      "proposed_required_answer_elements": [
+        "解释7B、13B等参数量含义",
+        "解释FP16和INT8",
+        "说明参数量对部署硬件需求的影响",
+        "说明数值精度对部署硬件需求的影响"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q105",
+      "task": "VLM和普通的图像分类模型有什么区别？如果我要把视频帧交给VLM分析，通常需要准备什么格式的数据？",
+      "proposed_required_answer_elements": [
+        "比较VLM与普通图像分类模型",
+        "说明把视频帧输入VLM通常需要的数据格式",
+        "说明必要的预处理或组织方式"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q106",
+      "task": "我在论文中看到目标检测的mAP指标，能不能结合画框的例子解释Precision、Recall和mAP？",
+      "proposed_required_answer_elements": [
+        "结合目标检测画框例子解释Precision",
+        "结合目标检测画框例子解释Recall",
+        "结合目标检测画框例子解释mAP",
+        "说明目标检测中Precision、Recall和mAP之间的关系"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q107",
+      "task": "我在读Wi-Fi相关论文时经常看到PHY、MAC、MCS、SNR，这几个缩写是什么意思？它们之间有什么关系？",
+      "proposed_required_answer_elements": [
+        "解释Wi-Fi论文中的PHY",
+        "解释Wi-Fi论文中的MAC",
+        "解释Wi-Fi论文中的MCS",
+        "解释Wi-Fi论文中的SNR",
+        "说明Wi-Fi系统中PHY、MAC、MCS和SNR之间的关系"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q108",
+      "task": "我第一次看IEEE 802.11相关标准文档，章节和缩写特别多。能不能告诉我阅读协议草案的入门方法，哪些部分适合先看？",
+      "proposed_required_answer_elements": [
+        "给出IEEE 802.11标准或草案的入门阅读方法",
+        "推荐初学者优先阅读的章节",
+        "说明处理大量缩写的方法"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q109",
+      "task": "我看到资料里提到mTLS、JWT和OAuth，它们分别解决什么问题？我想做Agent之间的安全通信，应该先了解哪一个？",
+      "proposed_required_answer_elements": [
+        "解释mTLS解决的问题",
+        "解释JWT解决的问题",
+        "解释OAuth解决的问题",
+        "为Agent间安全通信给出学习优先级"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q110",
+      "task": "我看到项目中有拓扑图和三维场景图，这两种图有什么区别？为什么不能只做一个三维模型就完成数字孪生？",
+      "proposed_required_answer_elements": [
+        "比较拓扑图与三维场景图",
+        "说明两种图在数字孪生中的不同作用",
+        "解释为何仅有三维模型不足以构成数字孪生"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q111",
+      "task": "数字孪生和普通的三维动画究竟有什么区别？怎样判断一个项目是否真的实现了仿真和评估？",
+      "proposed_required_answer_elements": [
+        "比较数字孪生与普通三维动画",
+        "给出判断项目是否实现仿真的标准",
+        "给出判断项目是否实现评估的标准"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q112",
+      "task": "什么是频谱图？我能看懂声音波形，但看不懂频谱图上的颜色和坐标，能用一段简单音频解释吗？",
+      "proposed_required_answer_elements": [
+        "解释频谱图",
+        "解释频谱图横轴",
+        "解释频谱图纵轴",
+        "解释颜色含义",
+        "用简单音频例子连接波形与频谱"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q113",
+      "task": "我在README里看到npm install、npm run dev和npm run build，这三个命令有什么区别？我应该先执行哪一个？",
+      "proposed_required_answer_elements": [
+        "解释npm install",
+        "解释npm run dev",
+        "解释npm run build",
+        "给出通常的执行顺序"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q114",
+      "task": "我把GitHub项目下载下来后，发现有requirements.txt、pyproject.toml和package.json，它们各有什么用？应该怎样安装依赖？",
+      "proposed_required_answer_elements": [
+        "解释requirements.txt",
+        "解释pyproject.toml",
+        "解释package.json",
+        "说明如何根据项目实际文件安装依赖"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q115",
+      "task": "我用VS Code连接Linux服务器后不知道代码实际上在哪里运行。能解释一下本地电脑、远程服务器和Python虚拟环境之间的关系吗？",
+      "proposed_required_answer_elements": [
+        "解释VS Code远程连接时本地电脑的作用",
+        "解释远程服务器的作用",
+        "解释Python虚拟环境的作用",
+        "说明代码实际在哪里运行"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q116",
+      "task": "我想在原有仓库里尝试改代码，但担心影响学长的工作。能不能教我创建分支、提交修改和发起Pull Request？",
+      "proposed_required_answer_elements": [
+        "说明如何创建Git分支",
+        "说明如何提交修改",
+        "说明如何发起Pull Request",
+        "说明如何避免影响他人主分支工作"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q117",
+      "task": "你能告诉我应该怎样从一次请求的入口追踪到任务执行结束吗？",
+      "proposed_required_answer_elements": [
+        "说明如何定位一次请求的入口",
+        "说明如何沿调用链追踪",
+        "说明如何确认任务执行结束",
+        "介绍可用日志、调试或追踪方法"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q118",
+      "task": "我需要人工标注视频里的目标框，CVAT和LabelImg有什么区别？如果只有几十张图片，选哪个工具比较容易上手？",
+      "proposed_required_answer_elements": [
+        "比较CVAT与LabelImg",
+        "比较CVAT与LabelImg对视频目标框标注的支持",
+        "针对只有几十张图片的标注任务推荐更易上手的工具"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q119",
+      "task": "我编译ns-3的C++示例时提示找不到头文件。应该从编译命令、版本和路径这几个方面怎么逐步排查？",
+      "proposed_required_answer_elements": [
+        "从编译命令排查ns-3头文件缺失",
+        "从ns-3版本排查",
+        "从头文件与构建路径排查",
+        "给出逐步排查顺序"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q120",
+      "task": "我第一次打开高云FPGA开发软件，不知道工程、顶层模块、引脚约束和下载文件分别是什么。能按实际操作顺序解释吗？",
+      "proposed_required_answer_elements": [
+        "解释高云FPGA开发软件中的工程",
+        "解释高云FPGA工程中的顶层模块",
+        "解释高云FPGA工程中的引脚约束",
+        "解释高云FPGA工程中的下载文件",
+        "按高云FPGA实际操作顺序串联工程、顶层模块、引脚约束和下载文件"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q121",
+      "task": "我运行ROS 2示例时终端里一直没有收到话题消息，应该先检查哪些命令和配置？",
+      "proposed_required_answer_elements": [
+        "给出ROS 2话题无消息时的命令检查清单",
+        "给出节点、话题与QoS等配置检查清单",
+        "提供逐步排查顺序"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q122",
+      "task": "我启动后端之后，浏览器访问接口显示404，但是终端没有明显报错。能不能教我怎么判断是URL写错了还是服务没有正确启动？",
+      "proposed_required_answer_elements": [
+        "解释浏览器收到HTTP 404通常表示某个HTTP服务已经返回响应，而服务完全未启动通常表现为连接失败",
+        "说明如何从协议、主机、端口、接口路径、路由前缀和请求方法检查URL是否正确",
+        "说明如何通过进程状态和端口监听情况判断后端服务是否已经启动",
+        "说明如何使用通用的路由列表、接口文档或最小测试接口判断目标路由是否已注册",
+        "说明如何通过curl、浏览器网络面板、响应头、响应正文和终端日志判断HTTP 404由哪个服务返回",
+        "给出区分URL错误、访问错误端口、路由未注册和后端未正确监听的通用排查顺序"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q123",
+      "task": "我准备给学习平台增加一个上传文件功能，但不清楚文件应该存到哪里、Agent怎么读取。请先列出你需要向我确认的问题，不要直接写代码。",
+      "proposed_required_answer_elements": [
+        "列出实现上传文件功能前需确认的问题",
+        "覆盖文件存储位置与生命周期",
+        "覆盖Agent访问方式与权限安全",
+        "暂不直接编写代码"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q124",
+      "task": "我们原来的程序只能一次处理一个学生的任务，现在希望支持多人同时使用。你能先用简单的例子解释会出现哪些问题，再告诉我可能需要改动哪些模块？",
+      "proposed_required_answer_elements": [
+        "用简单例子解释多人并发会出现的问题",
+        "指出从单用户改为多人使用可能涉及的模块",
+        "说明状态隔离、并发控制与资源管理等改动方向"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q125",
+      "task": "我们准备把摄像头拍到的视频发到另一台电脑上显示。我还不知道RTSP、WebRTC和直接用Socket传输的区别，请先比较这几种方法的学习难度和适用场景。",
+      "proposed_required_answer_elements": [
+        "比较RTSP、WebRTC和Socket视频传输方法",
+        "比较RTSP、WebRTC和Socket视频传输方法的学习难度",
+        "比较RTSP、WebRTC和Socket视频传输方法的适用场景",
+        "针对摄像头视频跨电脑显示给出RTSP、WebRTC或Socket的选择建议"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q126",
+      "task": "老师说视频识别功能先不要追求很高精度，只需要能够演示。我应该怎样缩小任务范围，确定一个学期内能完成的最小版本？",
+      "proposed_required_answer_elements": [
+        "把视频识别演示目标缩小为最小可行版本",
+        "明确一个学期内可完成的功能边界",
+        "给出可演示的验收标准",
+        "避免以高精度为首要目标"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q127",
+      "task": "我们想给停车判断程序加一个地图显示页面，但我还没学过前端。这个需求应该拆成哪些小功能？我应该先做数据判断还是地图展示？",
+      "proposed_required_answer_elements": [
+        "把地图显示需求拆成小功能",
+        "说明数据判断与地图展示的先后顺序",
+        "给出适合无前端基础者的实施路线"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q128",
+      "task": "我已经能画二维声压图了，现在老师想让它显示在三维场景里。我需要新增哪些知识和代码模块？能不能先给出最简单的实现路线？",
+      "proposed_required_answer_elements": [
+        "列出从二维声压图扩展到三维场景所需知识",
+        "列出需要新增的代码模块",
+        "给出最简单的实现路线"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q129",
+      "task": "我们收集了一些Wi-Fi实验日志，但是字段不统一。请先帮我设计一个整理数据的步骤，并说明在开始分析之前应该检查哪些问题。",
+      "proposed_required_answer_elements": [
+        "设计统一Wi-Fi实验日志字段的整理步骤",
+        "说明开始分析前的数据质量检查",
+        "覆盖单位、时间、缺失值和异常值等一致性问题"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q130",
+      "task": "我们原来只测试设备静止时的信号，现在要测试走动时的漫游。原先的实验计划需要增加哪些记录项？哪些条件应该尽量保持不变？",
+      "proposed_required_answer_elements": [
+        "列出漫游实验需要新增的记录项",
+        "列出从静止实验沿用且应保持不变的条件",
+        "说明如何保证移动前后实验可比较"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q131",
+      "task": "我们打算把一个仿真程序接到真实机器人上，但我不知道哪些地方最可能不兼容。请先从输入、输出和安全限制帮我列出检查清单。",
+      "proposed_required_answer_elements": [
+        "从输入接口列出仿真接真实机器人的兼容性检查项",
+        "从输出接口列出检查项",
+        "从安全限制列出检查项"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q132",
+      "task": "我负责的是设备数据展示，不负责真实电网建模。老师让我在页面里增加设备点击查看属性的功能，请帮我把任务拆分成可以逐步完成的小步骤。",
+      "proposed_required_answer_elements": [
+        "把设备点击查看属性功能拆成逐步任务",
+        "限定范围为设备数据展示而非真实电网建模",
+        "给出每步可验证结果"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q133",
+      "task": "你刚才解释了这个算法，但我还是不理解它为什么比最简单的方法好。能不能先用一组很小的数据手算一遍，再对比两种方法的结果？",
+      "proposed_required_answer_elements": [
+        "使用Q133提供的Dijkstra与局部贪心上下文构造或核查一组小数据",
+        "手算Q133中的Dijkstra最短路径过程",
+        "手算Q133中的局部贪心路径过程",
+        "比较Dijkstra与局部贪心的计算结果",
+        "解释Dijkstra为何比每步选择最短边的局部贪心方法更可靠"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q134",
+      "task": "你生成的代码运行成功了，但我不知道结果是否正确。请不要马上优化代码，先帮我设计几个简单的测试输入和预期输出。",
+      "proposed_required_answer_elements": [
+        "基于Q134提供的代码设计简单测试输入",
+        "为Q134代码的每个测试输入给出预期输出",
+        "优先验证Q134代码正确性而不优化代码"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q135",
+      "task": "你上一次给的方案用了很多我没学过的框架。请保留原来的目标，改成只使用Python标准库或者最少依赖的实现方式。",
+      "proposed_required_answer_elements": [
+        "保留Q135上次方案的原目标",
+        "将Q135方案改为仅使用Python标准库或最少依赖",
+        "基于Q135提供的上次方案给出可执行替代实现"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q136",
+      "task": "请让资料查找Agent找一篇适合新手的Agent论文，让讲解Agent介绍核心概念，再让练习Agent设计一个能在本地完成的代码小任务。",
+      "proposed_required_answer_elements": [
+        "推荐一篇适合新手的Agent论文",
+        "讲解论文核心概念",
+        "设计可在本地完成的代码小任务",
+        "呈现三个Agent各自的交付内容"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q137",
+      "task": "请让一个Agent检查视频读取代码，一个Agent负责分析模型输入格式，再让总结Agent告诉我把视频送入视觉模型前还缺少哪些步骤。",
+      "proposed_required_answer_elements": [
+        "由视频检查Agent检查Q137提供的视频读取代码",
+        "由模型输入Agent分析Q137目标模型的输入格式",
+        "由总结Agent说明Q137视频送入视觉模型前缺少的步骤",
+        "呈现视频检查Agent、模型输入Agent和总结Agent各自的分工结果"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q138",
+      "task": "我有两份网络测试日志，一份是改动前，一份是改动后。请先让数据分析Agent检查能否公平对比，再让另一个Agent画图，最后总结哪些变化有证据支持。",
+      "proposed_required_answer_elements": [
+        "读取Q138改动前和改动后的两份网络日志",
+        "由数据分析Agent检查Q138两份网络日志能否公平比较",
+        "由绘图Agent绘制支持Q138前后对比的实际图表",
+        "总结Q138网络改动中有数据证据支持的变化",
+        "区分Q138网络改动中有证据的结论与无法确认的内容",
+        "呈现数据分析Agent、绘图Agent和总结阶段各自的分工结果"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q139",
+      "task": "我上传了项目代码和报错日志。请先总结你已经知道的事实和仍不清楚的地方，再决定需要查看哪个文件，尽量不要一次修改很多模块。",
+      "proposed_required_answer_elements": [
+        "读取Q139提供的项目代码和报错日志",
+        "总结Q139项目代码和报错日志中的已知事实",
+        "列出Q139故障诊断中仍不清楚的信息",
+        "基于Q139已知事实决定下一步需要查看的文件",
+        "避免一次修改Q139项目中的多个模块"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q140",
+      "task": "老师刚刚修改了我们的项目要求，删掉一个功能并新增一个功能。请根据新要求更新任务清单，同时标明哪些已有代码可以保留、哪些需要修改。",
+      "proposed_required_answer_elements": [
+        "读取Q140提供的新旧项目要求、原任务清单和现有代码",
+        "识别Q140新要求中被删除的功能",
+        "识别Q140新要求中新增的功能",
+        "根据Q140新要求更新任务清单",
+        "标明Q140现有代码中可以保留的部分",
+        "标明Q140现有代码中需要修改的部分"
+      ],
+      "review_status": "integrated"
+    }
+  ],
+  "integrated_schema_version": "1.3",
+  "integrated_task_count": 140
+}

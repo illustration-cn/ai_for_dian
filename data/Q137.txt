@@ -1,0 +1,97 @@
+
+import cv2
+import numpy as np
+
+
+class VideoReader:
+    def __init__(self, video_path):
+        self.video_path = video_path
+        self.frames = []
+
+    def read_video(self):
+        cap = cv2.VideoCapture(self.video_path)
+
+        if not cap.isOpened():
+            print("视频打开失败")
+            return None
+
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        frame_count = cap.get(cv2.CAP_PROP_FRAME_COUNT)
+
+        print("视频帧率:", fps)
+        print("视频总帧数:", frame_count)
+
+        while True:
+            ret, frame = cap.read()
+
+            if not ret:
+                break
+
+            self.frames.append(frame)
+
+        cap.release()
+
+        return np.array(self.frames)
+
+
+class VisionModel:
+    def __init__(self):
+        self.model_name = "DemoVisionModel"
+
+    def predict(self, video_data):
+        print("模型名称:", self.model_name)
+        print("模型输入形状:", video_data.shape)
+        print("模型输入类型:", video_data.dtype)
+
+        # 模拟视觉模型的输入要求
+        # 输入格式: (batch, frames, channels, height, width)
+        # 数据类型: float32
+        # 像素范围: [0, 1]
+
+        if video_data.ndim != 5:
+            raise ValueError("模型输入必须是5维数据")
+
+        if video_data.shape[2] != 3:
+            raise ValueError("模型输入通道数必须为3")
+
+        if video_data.dtype != np.float32:
+            raise TypeError("模型输入必须为float32")
+
+        if video_data.min() < 0 or video_data.max() > 1:
+            raise ValueError("像素值必须在0到1之间")
+
+        return {
+            "label": "正常视频",
+            "confidence": 0.95
+        }
+
+
+class VideoAnalyzer:
+    def __init__(self, video_path):
+        self.reader = VideoReader(video_path)
+        self.model = VisionModel()
+
+    def analyze(self):
+        print("开始读取视频...")
+
+        frames = self.reader.read_video()
+
+        if frames is None:
+            return
+
+        print("读取完成")
+        print("原始视频形状:", frames.shape)
+
+        # 添加batch维度
+        video_input = np.expand_dims(frames, axis=0)
+
+        print("开始模型推理...")
+
+        result = self.model.predict(video_input)
+
+        print("分析结果:", result)
+
+
+if __name__ == "__main__":
+    analyzer = VideoAnalyzer("test.mp4")
+    analyzer.analyze()

@@ -1,0 +1,37 @@
+﻿timestamp,phase,run_id,scenario,trial,duration_s,protocol,direction,ap_model,client_model,band_ghz,channel,channel_width_mhz,distance_m,clients,offered_load_mbps,rssi_dbm,noise_dbm,cpu_usage_pct,throughput_mbps,avg_rtt_ms,p95_rtt_ms,packet_loss_pct,jitter_ms,notes
+2026-11-18T09:05:00,after,A-L-01,light,1,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,5,4,120,-46.0,-94,26.4,119.88,8.34,15.72,0.43,1.83,matched scenario settings
+2026-11-18T09:10:00,after,A-L-02,light,2,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,5,4,120,-47.1,-94,26.5,119.88,9.14,17.34,0.458,1.89,matched scenario settings
+2026-11-18T09:15:00,after,A-L-03,light,3,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,5,4,120,-47.7,-94,26.5,119.88,9.04,17.08,0.31,1.9,matched scenario settings
+2026-11-18T09:20:00,after,A-L-04,light,4,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,5,4,120,-50.1,-94,23.2,119.88,9.12,16.99,0.295,1.74,matched scenario settings
+2026-11-18T09:25:00,after,A-L-05,light,5,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,5,4,120,-48.0,-94,25.9,119.88,8.73,15.64,0.31,1.86,matched scenario settings
+2026-11-18T09:30:00,after,A-L-06,light,6,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,5,4,120,-45.2,-94,24.2,119.88,8.71,15.76,0.41,1.71,matched scenario settings
+2026-11-18T09:35:00,after,A-L-07,light,7,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,5,4,120,-47.8,-94,27.5,119.88,8.73,16.53,0.538,1.62,matched scenario settings
+2026-11-18T09:40:00,after,A-L-08,light,8,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,5,4,120,-47.9,-94,24.4,119.88,8.73,16.38,0.304,1.74,matched scenario settings
+2026-11-18T09:45:00,after,A-L-09,light,9,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,5,4,120,-48.2,-94,27.2,119.88,8.19,14.88,0.384,1.8,matched scenario settings
+2026-11-18T09:50:00,after,A-L-10,light,10,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,5,4,120,-48.3,-94,26.8,119.88,8.24,15.98,0.637,1.75,matched scenario settings
+2026-11-18T09:55:00,after,A-L-11,light,11,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,5,4,120,-48.8,-94,25.8,119.88,8.73,15.32,0.241,1.62,matched scenario settings
+2026-11-18T10:00:00,after,A-L-12,light,12,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,5,4,120,-48.0,-94,26.0,119.88,9.1,16.68,0.156,1.77,matched scenario settings
+2026-11-18T10:20:00,after,A-M-01,medium,1,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,8,12,360,-54.2,-94,27.3,364.51,22.66,44.87,2.035,4.62,matched scenario settings
+2026-11-18T10:25:00,after,A-M-02,medium,2,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,8,12,360,-54.6,-94,29.3,354.17,21.48,42.08,1.937,4.18,matched scenario settings
+2026-11-18T10:30:00,after,A-M-03,medium,3,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,8,12,360,-55.9,-94,28.6,348.9,22.16,43.06,2.114,3.94,matched scenario settings
+2026-11-18T10:35:00,after,A-M-04,medium,4,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,8,12,360,-55.6,-94,28.0,360.11,21.66,38.71,2.372,4.67,matched scenario settings
+2026-11-18T10:40:00,after,A-M-05,medium,5,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,8,12,360,-55.4,-94,28.7,357.8,20.88,39.58,1.703,5.16,matched scenario settings
+2026-11-18T10:45:00,after,A-M-06,medium,6,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,8,12,360,-53.3,-94,26.5,363.65,20.78,40.53,1.311,4.61,matched scenario settings
+2026-11-18T10:50:00,after,A-M-07,medium,7,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,8,12,360,-54.4,-94,26.1,363.57,22.22,40.2,1.744,5.13,matched scenario settings
+2026-11-18T10:55:00,after,A-M-08,medium,8,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,8,12,360,-56.1,-94,30.9,367.94,21.65,39.96,1.637,4.79,matched scenario settings
+2026-11-18T11:00:00,after,A-M-09,medium,9,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,8,12,360,-54.1,-94,29.1,361.59,21.0,40.15,2.456,4.3,matched scenario settings
+2026-11-18T11:05:00,after,A-M-10,medium,10,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,8,12,360,-55.1,-94,27.5,359.06,21.99,42.01,1.689,4.39,matched scenario settings
+2026-11-18T11:10:00,after,A-M-11,medium,11,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,8,12,360,-54.4,-94,29.1,354.31,22.64,41.27,1.665,4.43,matched scenario settings
+2026-11-18T11:15:00,after,A-M-12,medium,12,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,36,80,8,12,360,-53.4,-94,27.1,352.73,21.42,37.65,1.388,4.71,matched scenario settings
+2026-11-18T11:35:00,after,A-H-01,heavy,1,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,44,80,12,40,1120,-60.9,-94,35.6,816.3,56.75,109.41,8.923,10.28,"NOT_MATCHED: more clients, higher offered load, different channel"
+2026-11-18T11:40:00,after,A-H-02,heavy,2,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,44,80,12,40,1120,-59.8,-94,32.5,817.98,55.99,110.34,7.457,12.5,"NOT_MATCHED: more clients, higher offered load, different channel"
+2026-11-18T11:45:00,after,A-H-03,heavy,3,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,44,80,12,40,1120,-57.8,-94,35.7,824.47,61.42,115.68,8.622,9.38,"NOT_MATCHED: more clients, higher offered load, different channel"
+2026-11-18T11:50:00,after,A-H-04,heavy,4,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,44,80,12,40,1120,-61.7,-94,31.6,832.45,59.53,118.6,7.861,10.67,"NOT_MATCHED: more clients, higher offered load, different channel"
+2026-11-18T11:55:00,after,A-H-05,heavy,5,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,44,80,12,40,1120,-60.9,-94,35.1,796.03,60.99,116.65,8.859,10.15,"NOT_MATCHED: more clients, higher offered load, different channel"
+2026-11-18T12:00:00,after,A-H-06,heavy,6,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,44,80,12,40,1120,-60.8,-94,37.3,858.7,56.16,111.22,7.422,9.37,"NOT_MATCHED: more clients, higher offered load, different channel"
+2026-11-18T12:05:00,after,A-H-07,heavy,7,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,44,80,12,40,1120,-60.7,-94,34.7,820.65,59.81,113.89,8.078,9.57,"NOT_MATCHED: more clients, higher offered load, different channel"
+2026-11-18T12:10:00,after,A-H-08,heavy,8,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,44,80,12,40,1120,-58.6,-94,33.4,807.01,64.37,122.09,9.092,9.2,"NOT_MATCHED: more clients, higher offered load, different channel"
+2026-11-18T12:15:00,after,A-H-09,heavy,9,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,44,80,12,40,1120,-56.8,-94,34.9,865.48,59.25,116.67,7.612,9.72,"NOT_MATCHED: more clients, higher offered load, different channel"
+2026-11-18T12:20:00,after,A-H-10,heavy,10,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,44,80,12,40,1120,-60.0,-94,31.6,834.56,56.7,104.24,8.244,10.75,"NOT_MATCHED: more clients, higher offered load, different channel"
+2026-11-18T12:25:00,after,A-H-11,heavy,11,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,44,80,12,40,1120,-58.6,-94,34.1,773.2,61.39,112.44,8.942,9.81,"NOT_MATCHED: more clients, higher offered load, different channel"
+2026-11-18T12:30:00,after,A-H-12,heavy,12,60,UDP,uplink,AP-Lab-01,Client-Lab-A,5,44,80,12,40,1120,-61.2,-94,33.9,835.49,59.66,116.88,7.603,10.25,"NOT_MATCHED: more clients, higher offered load, different channel"

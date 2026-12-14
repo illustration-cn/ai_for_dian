@@ -1,0 +1,221 @@
+
+import csv
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass
+class Student:
+    student_id: str
+    name: str
+    math: float
+    english: float
+    python: float
+
+    def average(self):
+        return round(
+            (self.math + self.english + self.python) / 3, 2
+        )
+
+
+class StudentManager:
+    def __init__(self):
+        self.students = {}
+
+    @staticmethod
+    def validate_score(score):
+        score = float(score)
+        if not 0 <= score <= 100:
+            raise ValueError("成绩必须在 0 到 100 之间")
+        return score
+
+    def add_student(self, student_id, name, math, english, python):
+        student_id = str(student_id).strip()
+        name = str(name).strip()
+
+        if not student_id or not name:
+            raise ValueError("学号和姓名不能为空")
+
+        if student_id in self.students:
+            raise ValueError("学号已经存在")
+
+        student = Student(
+            student_id,
+            name,
+            self.validate_score(math),
+            self.validate_score(english),
+            self.validate_score(python)
+        )
+
+        self.students[student_id] = student
+        return student
+
+    def delete_student(self, student_id):
+        if student_id not in self.students:
+            raise KeyError("学生不存在")
+
+        del self.students[student_id]
+        return True
+
+    def get_student(self, student_id):
+        if student_id not in self.students:
+            raise KeyError("学生不存在")
+
+        return self.students[student_id]
+
+    def update_score(self, student_id, subject, score):
+        if subject not in ("math", "english", "python"):
+            raise ValueError("不支持的科目")
+
+        student = self.get_student(student_id)
+        score = self.validate_score(score)
+        setattr(student, subject, score)
+
+        return student
+
+    def get_ranking(self):
+        return sorted(
+            self.students.values(),
+            key=lambda student: (
+                -student.average(),
+                student.student_id
+            )
+        )
+
+    def get_class_average(self):
+        if not self.students:
+            return 0.0
+
+        total = sum(
+            student.average()
+            for student in self.students.values()
+        )
+        return round(total / len(self.students), 2)
+
+    def search_by_name(self, keyword):
+        return [
+            student
+            for student in self.students.values()
+            if keyword.lower() in student.name.lower()
+        ]
+
+    def export_csv(self, filename):
+        with open(
+            filename, "w", newline="", encoding="utf-8-sig"
+        ) as file:
+            writer = csv.writer(file)
+
+            writer.writerow([
+                "学号", "姓名", "数学",
+                "英语", "Python", "平均分"
+            ])
+
+            for student in self.get_ranking():
+                writer.writerow([
+                    student.student_id,
+                    student.name,
+                    student.math,
+                    student.english,
+                    student.python,
+                    student.average()
+                ])
+
+    def import_csv(self, filename):
+        required_columns = [
+            "学号", "姓名", "数学", "英语", "Python"
+        ]
+
+        with open(
+            filename, "r", newline="", encoding="utf-8-sig"
+        ) as file:
+            reader = csv.DictReader(file)
+
+            if not reader.fieldnames or not all(
+                col in reader.fieldnames
+                for col in required_columns
+            ):
+                raise ValueError("CSV 文件缺少必要字段")
+
+            # 先读取到临时字典，避免无效数据造成部分导入
+            temp = dict(self.students)
+
+            for row in reader:
+                student_id = row["学号"].strip()
+
+                if not student_id or student_id in temp:
+                    raise ValueError("学号为空或重复")
+
+                name = row["姓名"].strip()
+                if not name:
+                    raise ValueError("姓名不能为空")
+
+                temp[student_id] = Student(
+                    student_id,
+                    name,
+                    self.validate_score(row["数学"]),
+                    self.validate_score(row["英语"]),
+                    self.validate_score(row["Python"])
+                )
+
+            self.students = temp
+
+
+def print_students(students):
+    print(
+        f"{'ID':<8} {'Name':<12} "
+        f"{'Math':>7} {'English':>8} "
+        f"{'Python':>8} {'Average':>8}"
+    )
+
+    print("-" * 60)
+
+    for student in students:
+        print(
+            f"{student.student_id:<8} "
+            f"{student.name:<12} "
+            f"{student.math:>7.1f} "
+            f"{student.english:>8.1f} "
+            f"{student.python:>8.1f} "
+            f"{student.average():>8.2f}"
+        )
+
+
+def main():
+    manager = StudentManager()
+
+    # 初始化学生数据
+    manager.add_student("1001", "Alice", 92, 88, 95)
+    manager.add_student("1002", "Bob", 75, 82, 78)
+    manager.add_student("1003", "Charlie", 85, 91, 87)
+    manager.add_student("1004", "David", 68, 74, 80)
+    manager.add_student("1005", "Emma", 96, 94, 98)
+
+    print("===== 原始成绩 =====")
+    print_students(manager.get_ranking())
+
+    print("\n===== 修改成绩 =====")
+    manager.update_score("1002", "python", 90)
+
+    print("\n===== 查询学生 =====")
+    student = manager.get_student("1002")
+    print(student)
+
+    print("\n===== 班级平均分 =====")
+    print(manager.get_class_average())
+
+    print("\n===== 成绩排名 =====")
+    print_students(manager.get_ranking())
+
+    print("\n===== 导出 CSV =====")
+    filename = "students.csv"
+    manager.export_csv(filename)
+    print(f"数据已保存到 {Path(filename).resolve()}")
+
+    print("\n===== CSV 导入 =====")
+    new_manager = StudentManager()
+    new_manager.import_csv(filename)
+    print_students(new_manager.get_ranking())
+
+
+if __name__ == "__main__":
+    main()

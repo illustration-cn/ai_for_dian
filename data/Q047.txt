@@ -1,0 +1,10 @@
+
+import csv
+
+file_path = "data.csv"
+
+with open(file_path, "r", encoding="utf-8-sig", newline="") as file:
+    reader = csv.reader(file)
+
+    for row in reader:
+        print(" | ".join(row))
