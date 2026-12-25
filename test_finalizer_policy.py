@@ -46,13 +46,9 @@ def source_report(content: str, *, sha256: str | None = None) -> dict[str, objec
 class FinalizerPolicyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.q143 = next(
-            json.loads(line)
-            for line in (Path(__file__).parent / "data" / "tasks.jsonl")
-            .read_text(encoding="utf-8")
-            .splitlines()
-            if line.strip() and json.loads(line).get("task_id") == "Q143"
-        )
+        path = Path(__file__).parent / "data" / "tasks_q141_q148_pending.json"
+        tasks = json.loads(path.read_text(encoding="utf-8"))["tasks"]
+        cls.q143 = next(task for task in tasks if task["task_id"] == "Q143")
         cls.q143_profiles = resolve_delivery_profiles(cls.q143)
 
     def test_q143_complete_implementation_requires_inline_source(self) -> None:
@@ -219,6 +215,38 @@ class FinalizerPolicyTests(unittest.TestCase):
                 }
             ],
         }
+
+    def test_diagnostic_json_uses_complete_document_only_from_verified_current_call(self) -> None:
+        trace = self._json_execution_trace("tester:1", "{}")
+        call = trace["tool_calls"][0]
+        call["runtime_entrypoint_calls"] = [{"path": "deliverables/app.py", "entrypoint": "main"}]
+        call["artifacts_before"] = call["artifacts_after"]
+        call["acceptance_observations"] = [{
+            "path": "deliverables/app.py", "facts": {"exit_code": 0, "output": {"port": 8080}},
+            "executed_json": {"port": 8080, "format": "json"},
+        }]
+        report = {
+            "diagnostic_replay_enabled": True,
+            "functional_alias_assignments": [{"alias_key": "testing", "agent_id": "tester:1"}],
+            "logical_artifact_bindings": [{
+                "logical_id": "primary_source", "path": "deliverables/app.py",
+                "sha256": "current-hash", "valid": True,
+            }],
+            "implementation_contract_acceptance_evidence": [{
+                "trace_index": 0, "tool_call_index": 0, "contract_observation_verified": True,
+            }],
+            "trace": [trace],
+        }
+        evidence = _build_executed_json_evidence(report)
+        self.assertEqual(evidence["json_value"], {"port": 8080, "format": "json"})
+        self.assertEqual(_build_executed_json_evidence({
+            **report, "diagnostic_replay_enabled": False,
+        })["json_value"], {"port": 8080})
+        self.assertIsNone(_build_executed_json_evidence({
+            **report, "implementation_contract_acceptance_evidence": [],
+        }))
+        call["artifacts_before"] = [{"path": "deliverables/app.py", "sha256": "stale-hash"}]
+        self.assertIsNone(_build_executed_json_evidence(report))
 
     def test_json_stdout_from_stale_source_hash_is_not_preserved(self) -> None:
         report = {

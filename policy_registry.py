@@ -13,26 +13,28 @@ from dataclasses import asdict, dataclass
 from typing import Any, Mapping, Sequence
 
 from context_preload import CONTEXT_PRELOAD_POLICY_VERSION
+from requirement_policy import REQUIREMENT_PRIORITY_VERSION
 from implementation_contract import (
     IMPLEMENTATION_CONTRACT_LOGICAL_ID,
     IMPLEMENTATION_CONTRACT_POLICY_VERSION,
 )
 
 
-TOOL_POLICY_VERSION = "3.18"
+TOOL_POLICY_VERSION = "3.23"
 TOOL_ROLE_POLICY_VERSION = "1.6"
 FUNCTIONAL_ALIAS_POLICY_VERSION = "1.1"
-HANDOFF_POLICY_VERSION = "4.25"
-DELIVERY_PROFILE_POLICY_VERSION = "4.1"
+HANDOFF_POLICY_VERSION = "4.84"
+DELIVERY_PROFILE_POLICY_VERSION = "4.3"
 FINALIZER_VERSION = "3.2"
 RUBRIC_POLICY_VERSION = "2.4"
-EVALUATION_POLICY_VERSION = "3.4"
+EVALUATION_POLICY_VERSION = "3.5"
 TASK_REQUIREMENT_POLICY_VERSION = "1.3"
 ADAPTIVE_POLICY_VERSION = "1.3"
 ARTIFACT_OUTPUT_DIRECTORY = "deliverables"
 EXECUTION_ATTEMPT_RETENTION = 6
 FINALIZER_PROSE_MAX_CHARS = 8_000
 FINAL_ANSWER_INLINE_SOURCE_MAX_CHARS = 60_000
+FINAL_REMEDIATION_MAX_CYCLES = 2
 
 
 class PolicyPreflightError(ValueError):
@@ -41,6 +43,7 @@ class PolicyPreflightError(ValueError):
 
 @dataclass(frozen=True)
 class PolicySnapshot:
+    requirement_priority_version: str = REQUIREMENT_PRIORITY_VERSION
     policy_mode: str = "latest"
     tool_policy_version: str = TOOL_POLICY_VERSION
     tool_role_policy_version: str = TOOL_ROLE_POLICY_VERSION
@@ -62,6 +65,7 @@ class PolicySnapshot:
     final_answer_inline_source_max_chars: int = (
         FINAL_ANSWER_INLINE_SOURCE_MAX_CHARS
     )
+    final_remediation_max_cycles: int = FINAL_REMEDIATION_MAX_CYCLES
     require_diagnostic_fixture: bool = True
     require_preflight_contract_validation: bool = True
     stability_repeats: int = 5

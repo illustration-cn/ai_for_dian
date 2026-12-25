@@ -44,6 +44,52 @@ class HandoffPolicyTests(unittest.TestCase):
         self.assertTrue(AgentNetworkRunner._output_declares_blocked(standalone))
         self.assertFalse(AgentNetworkRunner._output_declares_blocked(historical))
 
+    def test_final_reviewer_ruling_blocks_remediation_alias_and_report(self) -> None:
+        network = create_agent_network("T4", run_id="final-review-ruling")
+        reviewer_id = network.agents_by_role(Role.REVIEWER)[0].agent_id
+        runner = AgentNetworkRunner(
+            network,
+            object(),
+            functional_alias_plan={
+                "assignments": [{"agent_id": reviewer_id, "alias_key": "code_review"}]
+            },
+            delivery_profiles=("executable_code",),
+        )
+        blocked = AgentOutput(
+            agent_id=reviewer_id,
+            role="reviewer",
+            round_index=26,
+            content=(
+                "当前源码审查与契约核对完成，仍有未关闭的同路径覆盖缺陷。\n"
+                "- **最终裁定**：❌ **BLOCKED，不予放行。**"
+            ),
+            prompt_tokens=0,
+            completion_tokens=0,
+        )
+        runner.trace = [blocked]
+        runner._implementation_contract_acceptance_status = lambda: (True, (), ())  # type: ignore[method-assign]
+        runner._current_code_artifact_versions = lambda: {"deliverables/app.py": "sha"}  # type: ignore[method-assign]
+        runner._output_inspected_current_artifacts = lambda _output: True  # type: ignore[method-assign]
+
+        self.assertTrue(runner._output_declares_blocked(blocked))
+        self.assertTrue(runner._final_review_requires_remediation(
+            {reviewer_id: blocked}, (reviewer_id,)
+        ))
+        self.assertFalse(runner._functional_alias_contract_satisfied(reviewer_id, "code_review"))
+        snapshot = runner._authoritative_closure_snapshot()
+        self.assertFalse(snapshot["reviewer_release_passed"])
+        self.assertEqual(snapshot["expected_overall_status"], "partial_release_blocked")
+
+        historical = AgentOutput(
+            agent_id=reviewer_id,
+            role="reviewer",
+            round_index=27,
+            content="此前最终裁定为 BLOCKED；现已复审并明确放行。",
+            prompt_tokens=0,
+            completion_tokens=0,
+        )
+        self.assertFalse(runner._output_declares_blocked(historical))
+
     def test_behavior_recovery_uses_runtime_output_and_accepts_multiple_oracles(self) -> None:
         runner = AgentNetworkRunner.__new__(AgentNetworkRunner)
         runner._current_code_artifact_versions = lambda: {
@@ -60,6 +106,36 @@ class HandoffPolicyTests(unittest.TestCase):
         self.assertIn("importlib直接加载", instruction)
         self.assertIn("程序生成的执行目标", instruction)
         self.assertIn('"entrypoints": ["main"]', instruction)
+
+    def test_entrypoint_result_gate_accepts_multi_case_failure_collector(self) -> None:
+        code = (
+            "import migrate_config as m\n"
+            "P='deliverables/migrate_config.py'\n"
+            "cases={'a': ['--input','a'], 'b': ['--input','b']}\n"
+            "results={}\n"
+            "for name, argv in cases.items():\n"
+            " results[name]=m.main(argv)\n"
+            "bad=[]\n"
+            "def check(ok, label):\n"
+            " if not ok: bad.append(label)\n"
+            "check(results['a']==0, 'a')\n"
+            "check(results['b']==0, 'b')\n"
+            "if bad: raise AssertionError(bad)\n"
+        )
+        self.assertTrue(
+            AgentNetworkRunner._python_code_checks_entrypoint_result(code, ("main",))
+        )
+        self.assertTrue(
+            AgentNetworkRunner._python_code_exercises_business_behavior(
+                code, ("deliverables/migrate_config.py",)
+            )
+        )
+        self.assertFalse(
+            AgentNetworkRunner._python_code_checks_entrypoint_result(
+                code.replace("if bad: raise AssertionError(bad)", "print(bad)"),
+                ("main",),
+            )
+        )
 
     def test_late_unverified_primary_rewrite_restores_last_verified_version(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

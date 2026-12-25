@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from agent_tools import TransientNetworkError, ToolConfig, ToolRegistry, record_to_dict
 from agent_system import create_agent_network
+from contract_facts import verify_acceptance_observations
 from functional_aliases import resolve_functional_aliases
 from run_agent_network import (
     RETRYABLE_MODEL_HTTP_STATUSES,
@@ -804,7 +805,8 @@ class ToolRegistryTests(unittest.IsolatedAsyncioTestCase):
             for line in tasks_path.read_text(encoding="utf-8").splitlines()
             if line.strip()
         ]
-        multi_agent_tasks = [task for task in tasks if task.get("requires_multi_agent")]
+        pending = json.loads(tasks_path.with_name("tasks_q141_q148_pending.json").read_text(encoding="utf-8"))
+        multi_agent_tasks = [task for task in [*tasks, *pending["tasks"]] if task.get("requires_multi_agent")]
         self.assertEqual(len(multi_agent_tasks), 18)
         compatible_topologies = {
             "Q071": {"T2", "T4"},
@@ -1120,7 +1122,7 @@ class ToolRegistryTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         reviewed_by_id = {row["task_id"]: row for row in review["tasks"]}
-        self.assertEqual(len(tasks), 148)
+        self.assertEqual([task["task_id"] for task in tasks], [f"Q{i:03d}" for i in range(1, 141)])
         self.assertEqual(review["status"], "integrated_into_tasks_jsonl")
         self.assertEqual(len(reviewed_by_id), len(tasks))
         for task in tasks:
@@ -1212,6 +1214,66 @@ class ToolRegistryTests(unittest.IsolatedAsyncioTestCase):
             "list_files", {"path": "adarubric", "recursive": False}
         )
         self.assertFalse(unrelated.ok)
+
+    async def test_runtime_entrypoint_trace_rejects_unexecuted_source(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            source = root / "deliverables" / "app.py"
+            source.parent.mkdir()
+            source.write_text("def main(argv):\n    return 0\n", encoding="utf-8")
+            registry = ToolRegistry(ToolConfig(
+                enabled=True, workspace_root=root, python_workspace_root=root,
+                output_directory="deliverables", enable_python=True,
+            ))
+            registry.configure_logical_deliverables([{
+                "logical_id": "primary_source", "kind": "source_code",
+                "owner": "code_generation", "explicit_path": "deliverables/app.py",
+                "public_contract": {"entrypoint": "main", "required_symbols": ["main"]},
+            }])
+            registry._register_artifact(
+                "primary_source", "deliverables/app.py",
+                "T4/developer/alias=code_generation",
+            )
+            view = registry.scoped_for("T4", "tester", functional_alias_key="testing")
+            self.assertIsNotNone(view)
+            view = view.restricted_to(
+                ("run_python",), run_python_validator=lambda _code: None,
+                runtime_required_paths=("deliverables/app.py",),
+            )
+            self.assertIsNotNone(view)
+            probe = await view.execute("run_python", {
+                "code": "P='deliverables/app.py'\nx=1\nassert x==1\n",
+            })
+            self.assertFalse(probe.ok)
+            self.assertEqual(probe.failure_kind, "evidence_validation")
+            self.assertEqual(probe.runtime_entrypoint_calls, ())
+            checked = await view.execute("run_python", {
+                "code": (
+                    "import importlib.util\nP='deliverables/app.py'\n"
+                    "s=importlib.util.spec_from_file_location('app',P)\n"
+                    "m=importlib.util.module_from_spec(s);s.loader.exec_module(m)\n"
+                    "def run_case(argv): return m.main(argv)\n"
+                    "failures=[]\nresult=run_case([])\n"
+                    "if result!=0: failures.append(result)\n"
+                    "if failures: raise AssertionError(failures)\n"
+                ),
+            })
+            self.assertTrue(checked.ok, checked.output)
+            self.assertEqual(checked.runtime_entrypoint_calls, (
+                {"path": "deliverables/app.py", "entrypoint": "main"},
+            ))
+            failed = await view.execute("run_python", {
+                "code": (
+                    "import importlib.util\nP='deliverables/app.py'\n"
+                    "s=importlib.util.spec_from_file_location('app',P)\n"
+                    "m=importlib.util.module_from_spec(s);s.loader.exec_module(m)\n"
+                    "result=m.main([])\nassert result==1\n"
+                ),
+            })
+            self.assertFalse(failed.ok)
+            self.assertEqual(failed.failure_kind, "execution_error")
+            self.assertEqual(failed.runtime_entrypoint_calls, checked.runtime_entrypoint_calls)
+            self.assertIn("AssertionError", failed.output)
 
     async def test_python_runner(self) -> None:
         result = await self.registry.execute(
@@ -1571,6 +1633,28 @@ class ToolRegistryTests(unittest.IsolatedAsyncioTestCase):
             ),
             (),
         )
+
+    def test_machine_report_accepts_matching_hash_list_and_rejects_conflict(self) -> None:
+        current_hash = "c" * 64
+        record = {
+            "status": "succeeded", "trace_index": 4, "tool_call_index": 1,
+            "agent_id": "developer:1", "source_sha256": [current_hash],
+            "executed_version_sha256": current_hash,
+        }
+        calls = [{"trace_index": 4, "tool_call_index": 1,
+                  "agent_id": "developer:1", "source_sha256": [current_hash]}]
+        self.assertEqual(
+            AgentNetworkRunner._machine_report_payload_issues(
+                {"overall_status": "passed", "execution_records": [record]},
+                current_hashes={current_hash}, actual_business_calls=calls,
+            ), (),
+        )
+        conflicting = {**record, "source_sha256": ["d" * 64]}
+        issues = AgentNetworkRunner._machine_report_payload_issues(
+            {"overall_status": "passed", "execution_records": [conflicting]},
+            current_hashes={current_hash}, actual_business_calls=calls,
+        )
+        self.assertTrue(any("相互冲突" in issue for issue in issues))
 
     def test_machine_report_release_contract_is_profile_scoped(self) -> None:
         audit_payload = {
@@ -2155,6 +2239,189 @@ class ToolRegistryTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("第1行", rejected.output)
             self.assertFalse((Path(temp) / "trajectory" / "broken.py").exists())
             self.assertEqual(registry.logical_artifact_bindings(), [])
+
+    async def test_diagnostic_source_is_read_only_until_owner_registers_it(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            registry = self.registry.for_trajectory(Path(temp) / "trajectory")
+            registry.configure_logical_deliverables((
+                {
+                    "logical_id": "implementation_contract",
+                    "kind": "json_report",
+                    "owner": "requirements_analysis",
+                    "explicit_path": "implementation_contract.json",
+                    "scheduler_managed": True,
+                },
+                {
+                    "logical_id": "primary_source",
+                    "kind": "source_code",
+                    "owner": "support_role:developer",
+                },
+            ))
+            registry.freeze_scheduler_json_artifact(
+                "implementation_contract", "{}",
+                caller_scope="T4/planner/alias=requirements_analysis/scheduler_contract_freeze",
+            )
+            content = b"def value():\n    return 42\n"
+            registry.stage_diagnostic_source("app.py", content)
+            developer = registry.scoped_for("T4", "developer")
+            tester = registry.scoped_for("T4", "tester")
+            args = {"logical_id": "primary_source", "path": "app.py"}
+            self.assertFalse(any(
+                item["logical_id"] == "primary_source"
+                for item in registry.logical_artifact_bindings()
+            ))
+            self.assertFalse((await tester.execute("register_artifact", args)).ok)
+            registered = await developer.execute("register_artifact", args)
+            self.assertTrue(registered.ok, registered.output)
+            self.assertFalse((await developer.execute(
+                "write_text_file", {**args, "content": "pass\n"},
+            )).ok)
+            self.assertFalse((await tester.execute(
+                "run_python", {"code": "from pathlib import Path\nPath('app.py').write_text('pass')"},
+            )).ok)
+            verified = await tester.execute(
+                "run_python", {"code": "import app\nassert app.value() == 42"},
+            )
+            self.assertTrue(verified.ok, verified.output)
+            registry.verify_diagnostic_source()
+            binding = next(
+                item for item in registry.logical_artifact_bindings()
+                if item["logical_id"] == "primary_source"
+            )
+            self.assertEqual(binding["sha256"], hashlib.sha256(content).hexdigest())
+            self.assertTrue(binding["valid"])
+
+    async def test_acceptance_observes_business_result_and_real_snapshots(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            registry = ToolRegistry(ToolConfig(
+                enabled=True, workspace_root=root,
+                python_workspace_root=root, output_directory="deliverables", enable_python=True,
+            ))
+            registry.configure_logical_deliverables(({
+                "logical_id": "primary_source", "kind": "source_code",
+                "owner": "support_role:developer",
+                "public_contract": {"entrypoint": "run", "family": "python_cli_v1"},
+            },))
+            developer = registry.scoped_for("T4", "developer")
+            tester = registry.scoped_for("T4", "tester")
+            registered = await developer.execute("write_text_file", {
+                "path": "app.py", "logical_id": "primary_source",
+                "content": "def run(args):\n    print('{\"result\": \"rejected\"}')\n    return 2\n",
+            })
+            self.assertTrue(registered.ok, registered.output)
+            result = await tester.execute("run_python", {"code": """
+from deliverables import app
+from pathlib import Path
+path = Path('deliverables/input.txt')
+path.write_bytes(b'fixture')
+observe_acceptance(app.run, args=([],), before={'initial': path}, after={'final': path})
+"""})
+            self.assertTrue(result.ok, result.output)
+            checks = [{"op": "same_bytes", "before": "initial", "after": "final"}]
+            verify_acceptance_observations(
+                {"expected_facts": {"exit_code": 2, "output.result": "rejected"}, "checks": checks},
+                result.acceptance_observations,
+            )
+            with self.assertRaises(ValueError):
+                verify_acceptance_observations(
+                    {"expected_facts": {"exit_code": 0}}, result.acceptance_observations,
+                )
+            with self.assertRaises(ValueError):
+                verify_acceptance_observations(
+                    {"checks": [{**checks[0], "after": "never_captured"}]}, result.acceptance_observations,
+                )
+            erroneous_assertion = await tester.execute("run_python", {
+                "code": result.arguments["code"] + "\nassert isinstance(2, dict)\n",
+            })
+            self.assertFalse(erroneous_assertion.ok)
+            self.assertEqual(erroneous_assertion.script_error_type, "AssertionError")
+            self.assertEqual(erroneous_assertion.acceptance_observations, result.acceptance_observations)
+
+    async def test_acceptance_import_hint_preserves_normal_imports(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            registry = self.registry.for_trajectory(Path(temp) / "trajectory")
+            tester = registry.scoped_for("T4", "tester")
+            bad_import = "from observe_acceptance import observe_acceptance"
+            failed = await tester.execute("run_python", {"code": bad_import})
+            self.assertFalse(failed.ok)
+            self.assertEqual(failed.script_error_type, "ModuleNotFoundError")
+            self.assertIn("工具已注入 observe_acceptance", failed.output)
+            unrelated = await tester.execute("run_python", {"code": "import aifd_missing_project_module"})
+            self.assertFalse(unrelated.ok)
+            self.assertNotIn("工具已注入 observe_acceptance", unrelated.output)
+            valid = await tester.execute("run_python", {"code": """
+from pathlib import Path
+assert callable(observe_acceptance)
+module = Path('observe_acceptance.py')
+module.write_text('observe_acceptance = 42', encoding='utf-8')
+from observe_acceptance import observe_acceptance
+assert observe_acceptance == 42
+"""})
+            self.assertTrue(valid.ok, valid.output)
+
+    async def test_acceptance_selects_file_and_stdout_from_same_entrypoint_call(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            registry = ToolRegistry(ToolConfig(
+                enabled=True, workspace_root=root,
+                python_workspace_root=root, output_directory="deliverables", enable_python=True,
+            ))
+            registry.configure_logical_deliverables(({
+                "logical_id": "primary_source", "kind": "source_code",
+                "owner": "support_role:developer",
+                "public_contract": {"entrypoint": "run", "family": "python_cli_v1"},
+            },))
+            registered = await registry.scoped_for("T3", "developer").execute("write_text_file", {
+                "path": "app.py", "logical_id": "primary_source",
+                "content": """
+import json
+from pathlib import Path
+
+def run(args):
+    if args[0] == 'reject':
+        print(json.dumps({'diagnostics': [{'code': 'BAD_INPUT'}]}))
+        return 2
+    Path(args[1]).write_text('{"port": 8080, "format": "json"}')
+    print(json.dumps({'summary': 'written', 'port': 1}))
+    return 0
+""",
+            })
+            self.assertTrue(registered.ok, registered.output)
+            tester = registry.scoped_for("T3", "tester")
+            result = await tester.execute("run_python", {"code": """
+from deliverables import app
+from pathlib import Path
+written = Path('deliverables/written.json')
+absent = Path('deliverables/absent.json')
+observe_acceptance(app.run, args=(['write', written],), output_file=written,
+                   fact_sources={'output.port': 'file:/port', 'output.exists': 'file_exists',
+                                 'summary': 'stdout:/summary'})
+observe_acceptance(app.run, args=(['reject', absent],), output_file=absent,
+                   fact_sources={'output.exists': 'file_exists', 'output.port': 'file:/port',
+                                 'error.code': 'stdout:/diagnostics/0/code'})
+"""})
+            self.assertTrue(result.ok, result.output)
+            first, second = result.acceptance_observations
+            self.assertEqual(first["facts"], {
+                "exit_code": 0, "output": {"port": 8080, "exists": True}, "summary": "written",
+            })
+            self.assertEqual(first["executed_json"], {"port": 8080, "format": "json"})
+            self.assertEqual(second["facts"], {
+                "exit_code": 2, "output": {"exists": False}, "error": {"code": "BAD_INPUT"},
+            })
+            self.assertNotIn("executed_json", second)
+            with self.assertRaises(ValueError):
+                verify_acceptance_observations(
+                    {"expected_facts": {"output.port": 8080}}, [second],
+                )
+            for replacement in ("{'exit_code': 'stdout:/port'}", "{'output.exists': True}"):
+                invalid = await tester.execute("run_python", {"code": f"""
+from deliverables import app
+observe_acceptance(app.run, args=(['reject'],), fact_sources={replacement})
+"""})
+                self.assertFalse(invalid.ok)
+                self.assertFalse(invalid.acceptance_observations)
 
     async def test_owner_scoped_exact_replacement_is_atomic(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

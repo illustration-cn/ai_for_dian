@@ -11,3 +11,11 @@ results/
 # 内部成员信息和组会汇报材料不提交到远程仓库。
 teaminfo.txt
 *组会汇报*.docx
+
+# Additional local experiment archives and meeting documents.
+.results-archive-*/
+.codex-weekly-*/
+*组会*.docx
+*周报*.docx
+.env.*
+!.env.example

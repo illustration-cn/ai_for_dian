@@ -29,13 +29,13 @@ from policy_registry import (
 class DeliveryProfileTests(unittest.IsolatedAsyncioTestCase):
     @staticmethod
     def _task(task_id: str) -> dict[str, object]:
-        return next(
-            json.loads(line)
-            for line in (Path(__file__).parent / "data" / "tasks.jsonl")
-            .read_text(encoding="utf-8")
-            .splitlines()
-            if line.strip() and json.loads(line).get("task_id") == task_id
-        )
+        data = Path(__file__).parent / "data"
+        if task_id >= "Q141":
+            tasks = json.loads((data / "tasks_q141_q148_pending.json").read_text(encoding="utf-8"))["tasks"]
+        else:
+            tasks = [json.loads(line) for line in (data / "tasks.jsonl").read_text(encoding="utf-8").splitlines()
+                     if line.strip()]
+        return next(task for task in tasks if task["task_id"] == task_id)
 
     def test_q074_wording_declares_fixture_and_passes_policy_preflight(self) -> None:
         task = next(
@@ -725,25 +725,27 @@ print("ok")
             separators=(",", ":"),
         )
 
-        passed = validate_final_delivery(
+        task["required_answer_elements"].append("交付可运行Python源码")
+        report = {
+            "artifact_execution_evidence_passed": False,
+            "artifact_execution_evidence_missing_agent_ids": ["developer"],
+            "logical_artifact_bindings": [
+                {"logical_id": "primary_source", "valid": True, "path": "deliverables/app.py", "sha256": "current"}
+            ],
+            "executed_json_evidence": {
+                "canonical_json": canonical, "source_path": "deliverables/app.py", "source_sha256": "current",
+            },
+        }
+        mixed = validate_final_delivery(task, answer, report=report)
+        stale = validate_final_delivery(
             task,
             answer,
-            report={
-                "artifact_execution_evidence_passed": True,
-                "executed_json_evidence": {"canonical_json": canonical},
-            },
-        )
-        failed = validate_final_delivery(
-            task,
-            answer,
-            report={
-                "artifact_execution_evidence_passed": False,
-                "executed_json_evidence": {"canonical_json": canonical},
-            },
+            report={**report, "executed_json_evidence": {**report["executed_json_evidence"], "source_sha256": "old"}},
         )
 
-        self.assertFalse(any("实际JSON输出示例" in issue for issue in passed))
-        self.assertTrue(any("成功执行证据" in issue for issue in failed))
+        self.assertFalse(any("实际JSON输出示例" in issue for issue in mixed))
+        self.assertTrue(any("源码制品缺少成功" in issue for issue in mixed))
+        self.assertTrue(any("权威JSON执行证据" in issue for issue in stale))
 
     def test_executed_json_example_requires_exact_canonical_value(self) -> None:
         task = {
@@ -758,7 +760,12 @@ print("ok")
         )
         report = {
             "artifact_execution_evidence_passed": True,
-            "executed_json_evidence": {"canonical_json": canonical},
+            "logical_artifact_bindings": [
+                {"logical_id": "primary_source", "valid": True, "path": "deliverables/app.py", "sha256": "current"}
+            ],
+            "executed_json_evidence": {
+                "canonical_json": canonical, "source_path": "deliverables/app.py", "source_sha256": "current",
+            },
         }
         same_value = (
             '实际输出：\n```json\n'

@@ -27,25 +27,58 @@ import os
 import re
 import unicodedata
 import urllib.parse
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Mapping, Protocol, Sequence
 
 from delivery_profiles import alias_delivery_contract, alias_output_sufficient
 from implementation_contract import (
+    ContractReviewOutputError,
     IMPLEMENTATION_CONTRACT_LOGICAL_ID,
     ImplementationContractError,
     canonical_contract_json,
+    contract_artifact_text,
+    contract_structure_issues,
+    contract_snapshot_patch_paths,
+    validate_contract_snapshot_patch,
     contract_prompt,
+    CONTRACT_EXPRESSION_GUIDANCE,
+    contract_rule_stage_diagnostics,
+    contract_rule_stage_prompt,
     extract_contract,
+    require_behavior_contract,
+    require_fixture_contract,
+    validate_contract_revision,
+    extract_contract_payload,
+    extract_staged_field_patch,
+    normalize_contract,
+    contract_payload_hash,
+    contract_patch_paths,
+    diagnose_contract_candidate,
+    summarize_contract_diagnostics,
+    CONDITION_INPUT_GUIDANCE,
+    guard_contract_patch,
+    contract_recovery_kind,
+    contract_static_notes,
+    apply_contract_patch,
+    apply_decision_coverage_patch,
+    apply_final_rule_patch,
+    DECISION_COVERAGE_MAX_NEW_RULES,
 )
+from contract_facts import effective_assignments, strict_json_loads, verify_acceptance_observations
+from contract_repair import (build_repair_groups, validate_group_invariants, ledger_snapshot, group_pending_issues,
+                             shared_condition_repair_groups, staged_conflict_examples, staged_rule_repair_groups,
+                             staged_unresolved_repair_groups, staged_object_syntax_patch, staged_output_shape_groups,
+                             validate_condition_narrowing)
+from requirement_policy import contract_quality_findings, quality_assessment, priority_prompt
 from handoff_policy import (
     HANDOFF_POLICY_VERSION,
     render_handoff_contract,
     render_manager_alias_bindings,
     render_shared_software_contract,
 )
+from policy_registry import FINAL_REMEDIATION_MAX_CYCLES
 
 # load_dotenv 将 .env 文件中的配置加载到当前 Python 进程环境。
 from dotenv import load_dotenv
@@ -267,6 +300,7 @@ class OpenAICompatibleClient:
         messages: Sequence[Mapping[str, Any]],
         *,
         tool_schemas: Sequence[Mapping[str, Any]] = (),
+        json_object: bool = False,
     ) -> Any:
         """完成一次可重试的 Chat Completions 请求。"""
 
@@ -285,6 +319,8 @@ class OpenAICompatibleClient:
                     "messages": list(messages),
                     "extra_body": extra_body,
                 }
+                if json_object:
+                    request_args["response_format"] = {"type": "json_object"}
                 if tool_schemas:
                     request_args.update(
                         {
@@ -354,6 +390,18 @@ class OpenAICompatibleClient:
             raise RuntimeError("模型请求失败，且没有返回可用响应")
 
         return response
+
+    async def complete_json(self, messages: Sequence[Mapping[str, Any]]) -> ModelReply:
+        """Tool-free structured phases use the provider's JSON object mode."""
+        response = await self._request(messages, json_object=True)
+        choice = response.choices[0]
+        usage = response.usage
+        return ModelReply(
+            content=choice.message.content or "",
+            prompt_tokens=getattr(usage, "prompt_tokens", 0) or 0,
+            completion_tokens=getattr(usage, "completion_tokens", 0) or 0,
+            finish_reason=str(getattr(choice, "finish_reason", "") or ""),
+        )
 
     async def complete(
         self,
@@ -561,6 +609,9 @@ class RunReport:
     implementation_contract_acceptance_case_ids: tuple[str, ...] = ()
     implementation_contract_acceptance_missing_ids: tuple[str, ...] = ()
     implementation_contract_acceptance_evidence: tuple[dict[str, Any], ...] = ()
+    contract_quality: dict[str, Any] | None = None
+    contract_repair_history: tuple[dict[str, Any], ...] = ()
+    contract_static_notes: tuple[dict[str, Any], ...] = ()
     verified_artifact_restorations: tuple[dict[str, Any], ...] = ()
 
     @property
@@ -605,6 +656,9 @@ class RunReport:
                 self.machine_report_validation_issues
             ),
             "implementation_contract_required": self.implementation_contract_required,
+            "contract_quality": self.contract_quality,
+            "contract_repair_history": list(self.contract_repair_history),
+            "contract_static_notes": list(self.contract_static_notes),
             "implementation_contract_frozen": self.implementation_contract_frozen,
             "implementation_contract_sha256": self.implementation_contract_sha256,
             "implementation_contract_acceptance_passed": (
@@ -641,6 +695,7 @@ class AgentNetworkRunner:
         tool_registry: ToolRegistry | None = None,
         functional_alias_plan: Mapping[str, Any] | None = None,
         delivery_profiles: Sequence[str] = (),
+        staged_contract_generation: bool = False,
     ) -> None:
         if max_concurrency < 1:
             raise ValueError("max_concurrency 必须大于 0")
@@ -649,6 +704,7 @@ class AgentNetworkRunner:
         self.tool_registry = tool_registry
         self.functional_alias_plan = dict(functional_alias_plan or {})
         self.delivery_profiles = tuple(dict.fromkeys(str(value) for value in delivery_profiles))
+        self.staged_contract_generation = staged_contract_generation
         self.functional_alias_assignments = {
             str(item.get("agent_id")): dict(item)
             for item in self.functional_alias_plan.get("assignments", [])
@@ -692,6 +748,9 @@ class AgentNetworkRunner:
         )
         self.implementation_contract: dict[str, Any] | None = None
         self.implementation_contract_binding: dict[str, Any] | None = None
+        self.contract_quality = quality_assessment([])
+        self.contract_repair_history: list[dict[str, Any]] = []
+        self.contract_static_notes: list[dict[str, Any]] = []
 
     """按照网络模式执行任务并返回结果。"""
     async def run(
@@ -730,6 +789,8 @@ class AgentNetworkRunner:
         # Manager mode also performs this before its deterministic closure so
         # any generated report sees the restored bytes.
         self._restore_unverified_source_rewrites()
+        if self.tool_registry is not None:
+            self.tool_registry.verify_diagnostic_source()
 
         alias_required = bool(self.functional_alias_plan.get("required", False))
         alias_resolution_passed = bool(
@@ -920,6 +981,9 @@ class AgentNetworkRunner:
             machine_report_validation_passed=machine_report_passed,
             machine_report_validation_issues=machine_report_issues,
             implementation_contract_required=self.implementation_contract_required,
+            contract_quality=self.contract_quality,
+            contract_repair_history=tuple(self.contract_repair_history),
+            contract_static_notes=tuple(self.contract_static_notes),
             implementation_contract_frozen=self.implementation_contract is not None,
             implementation_contract_sha256=(
                 str((self.implementation_contract_binding or {}).get("sha256") or "")
@@ -971,6 +1035,7 @@ class AgentNetworkRunner:
         phase_require_behavioral_run: bool = False,
         phase_require_owned_formal_writes: bool = False,
         phase_primary_source_first: bool = False,
+        phase_json_response: bool = False,
     ) -> AgentOutput:
         """构造提示词、调用一个 Agent，并记录结果。"""
 
@@ -990,7 +1055,16 @@ class AgentNetworkRunner:
             f"{self._compact_context(item.content, 2200) if artifact_workflow else item.content}"
             for item in upstream                        # 按调度器传入的顺序遍历上游结果。
         )
+        if (self.staged_contract_generation and self.implementation_contract_required
+                and self.implementation_contract is None and agent.spec.role is Role.PLANNER
+                and not phase_json_response):
+            phase_json_response = True
+            phase_tool_names = ()
+            phase_instruction = contract_rule_stage_prompt()
+            if upstream_text:
+                phase_instruction += "\n上游协调建议（以原题为准）：\n" + self._compact_context(upstream_text, 2200)
         user_content = f"原始任务：\n{task}\n\n当前协作轮次：{round_index}"
+        user_content += "\n" + priority_prompt()
         if upstream_text:
             user_content += f"\n\n上游 Agent 的输出：\n{upstream_text}"
         alias_assignment = self.functional_alias_assignments.get(agent_id)
@@ -1007,10 +1081,34 @@ class AgentNetworkRunner:
             )
         if phase_instruction.strip():
             user_content += f"\n\n本轮强制阶段要求：\n{phase_instruction.strip()}"
+        if self.tool_registry is not None and self.tool_registry.diagnostic_source is not None:
+            path, sha256 = self.tool_registry.diagnostic_source
+            root = self.tool_registry.config.python_workspace_root
+            relative_path = path.relative_to(root).as_posix()
+            user_content += (
+                f"\n\n本次诊断已导入只读 primary_source：{relative_path}，SHA-256={sha256}。"
+                "任何创建、重写或修复主源码的指令在本次诊断中均改为检查该文件。"
+                "主源码 owner 应使用 register_artifact 登记上述现有路径，再按原流程完成其余产物和执行验证。"
+                "Tester 和 Reviewer 仍须对当前哈希执行各自的验收。有缺陷则报告阻断。"
+                "调用方式以该文件的入口声明、用法或参数定义为准。先读必要的接口段落，"
+                "或使用本轨迹中同一哈希已成功调用的 argv 结构，再由本角色独立执行。"
+            )
+        if agent.spec.role is Role.REVIEWER and self.implementation_contract is not None:
+            user_content += (
+                "\n若最终BLOCKED仅由冻结契约内部矛盾造成且无源码阻断，另输出唯一"
+                '```contract_blocker围栏JSON：{"scope":"contract_only","conflicts":'
+                '[{"status":"confirmed","ids":["R1","R2"],'
+                '"scenario":"同一输入前提","dimension":"exit_code","outcomes":[{"id":"R1","expected":"退出0","value":0},'
+                '{"id":"R2","expected":"退出2","value":2}],'
+                '"reason":"同一输入的互斥要求"}]}。每项ID和对应引用必须能绑定冻结契约；'
+                "原文由程序按ID附加，勿自行转述引用。否则不要声明contract_only。契约不可在冻结后修改，契约阻断须保留为BLOCKED，"
+                "由Planner在下一次新实验中解决，不能要求Developer选择一边或自动关闭。"
+            )
         if self.implementation_contract_required:
             if self.implementation_contract is None:
                 if agent.spec.role is Role.PLANNER:
-                    user_content += "\n\n【必须形成的统一实现契约】\n" + contract_prompt()
+                    if not self.staged_contract_generation:
+                        user_content += "\n\n【必须形成的统一实现契约】\n" + contract_prompt()
                 else:
                     user_content += (
                         "\n\n【统一实现契约尚未冻结】\n"
@@ -1035,17 +1133,34 @@ class AgentNetworkRunner:
                     "implementation_contract_sha256并与上述值完全一致。若契约本身错误，只能明确阻断，"
                     "不能私自改写。"
                 )
-                if (
-                    agent.spec.role is Role.TESTER
-                    or str((alias_assignment or {}).get("alias_key") or "")
-                    == "testing"
+                alias_key = str((alias_assignment or {}).get("alias_key") or "")
+                if self.network.topology.topology_id == "T3" and (
+                    agent.spec.role is Role.DEVELOPER or alias_key == "code_generation"
                 ):
+                    user_content += (
+                        "\n实现公开入口前，逐项对照冻结验收事实决定其可观测来源。"
+                        "业务落盘字段以真实产物为准；若契约要求拒绝且禁止写文件，仍须通过真实业务诊断"
+                        "暴露该用例要求的错误字段及实际已计算的结果。若契约要求无法同时成立，交给Reviewer"
+                        "明确阻断。交接时给Tester列出实际stdout JSON、输出文件或文件状态的字段路径，"
+                        "不得用独立测试脚本或机器报告的自报结果替代入口证据。"
+                    )
+                if agent.spec.role is Role.TESTER or alias_key == "testing":
                     user_content += (
                         "\nTester的每次run_python调用必须通过参数 acceptance_case_ids 只声明"
                         "本次实际执行的一个验收用例；脚本字面包含契约SHA-256和该用例ID。"
                         "程序仅把当前源码哈希下成功的真实业务调用计入验收账本；正文列举、"
                         "未执行用例和一次调用虚报多个ID均不计入。"
                     )
+                    if self.network.topology.topology_id == "T3":
+                        user_content += (
+                            "\n验收同时依赖业务文件、诊断或文件是否存在时，用实际路径传入 output_file，"
+                            "并用 fact_sources 显式选择证据。键是冻结用例的点分事实名，值为真实 JSON Pointer"
+                            "或文件状态。例如 {'output.port':'file:/port',"
+                            "'error.code':'stdout:/diagnostics/0/code','output.exists':'file_exists'}。"
+                            "只列当前用例需要且实现确实提供的字段；同次入口执行后由工具采集。"
+                            "输出不存在时仍可采集诊断和文件状态，不能从夹具或预期补齐缺失字段。"
+                            "若 stdout 自身已按契约返回全部业务事实，沿用默认捕获；真实快照和退出码规则不变。"
+                        )
         if artifact_workflow and self.tool_registry is not None:
             artifact_refresh_instruction = (
                 "本阶段工具已由程序限制，inspect_artifacts 不可用；直接采用上述实时状态并执行强制阶段要求，"
@@ -1109,6 +1224,17 @@ class AgentNetworkRunner:
                         (self.implementation_contract_binding or {}).get("sha256")
                         or ""
                     )
+                    user_content += (
+                        "\n有 expected_facts 或 checks 的用例必须用工具提供的 "
+                        "observe_acceptance(module.main, args=(argv,), before={快照名:路径}, "
+                        "after={快照名:路径}) 直接包裹公开入口。库接口传真实 args/kwargs；"
+                        "业务 JSON 写文件时传 output_file=实际路径。"
+                        "before/after 用契约声明的快照标识，路径放在 deliverables 内。"
+                        "observe_acceptance 由 run_python 注入脚本全局，直接调用，无需 import 或自定义同名函数。"
+                        "结构化字段和快照由程序统一核验。observe_acceptance 返回公开入口的原返回值，"
+                        "CLI 通常返回整数，JSON stdout 由工具单独捕获。调用完成后直接结束脚本；"
+                        "不要重复断言业务结果，也不要从应保持不变的文件读取 stdout 字段。"
+                    )
 
                     def validate_acceptance_case_call(
                         name: str,
@@ -1139,6 +1265,9 @@ class AgentNetworkRunner:
                                 "测试脚本必须字面绑定当前契约SHA-256和本次声明的验收ID；缺少："
                                 + ", ".join(missing_markers)
                             )
+                        spec = self._implementation_contract_case_spec(declared[0])["acceptance_case"]
+                        if (spec.get("expected_facts") or spec.get("checks")) and not re.search(r"\bobserve_acceptance\s*\(", code):
+                            return "结构化验收需要用 observe_acceptance 直接捕获实际业务返回值、输出和快照。"
                         return None
 
                     tool_call_validator = validate_acceptance_case_call
@@ -1158,7 +1287,7 @@ class AgentNetworkRunner:
                     missing_paths = tuple(
                         path
                         for path in required_behavior_paths
-                        if not self._python_code_exercises_artifact(code, (path,))
+                        if not self._python_code_references_artifact(code, (path,))
                     )
                     if missing_paths:
                         return (
@@ -1166,9 +1295,8 @@ class AgentNetworkRunner:
                             "（assert、unittest、条件失败抛错或非零退出均可）："
                             + ", ".join(missing_paths)
                             + "。仅列目录、计算哈希、导入、打印符号或匹配源码文字均不算执行证据。"
-                            "请直接调用 module.main(argv) 或公开业务接口；把返回值保存为 result 后，"
-                            "至少使用 if result错误: raise RuntimeError(...)、assert 或 unittest 之一，"
-                            "并对真实输出文件或关键字段设置同类自动失败条件。"
+                            "请调用 module.main(argv) 或公开业务接口，并对真实返回值、输出文件或"
+                            "关键字段设置自动失败条件；工具将在运行后记录正式入口的实际调用。"
                         )
                     if self._python_code_is_liveness_only(code):
                         return (
@@ -1176,20 +1304,12 @@ class AgentNetworkRunner:
                             "请使用一个最小真实输入调用公开业务入口，并对返回值以及实际输出文件、"
                             "返回对象或关键业务字段设置自动失败判据。"
                         )
-                    required_entrypoints = self._entrypoints_for_artifact_paths(
-                        required_behavior_paths
-                    )
-                    if required_entrypoints and not self._python_code_checks_entrypoint_result(
-                        code,
-                        required_entrypoints,
+                    if not self._python_code_has_failure_oracle(code) and not (
+                        is_contract_tester and re.search(r"\bobserve_acceptance\s*\(", code)
                     ):
                         return (
-                            "脚本必须实际调用公开入口 "
-                            + ", ".join(required_entrypoints)
-                            + "，并用确定性判据检查其返回值；可以使用 assert、unittest、"
-                            "条件失败抛错或非零退出。哈希检查、模块导入、符号打印或与入口"
-                            "结果无关的检查不算证据。请直接调用入口并把结果用于自动失败分支，"
-                            "例如 result = module.main(argv); if result not in (0, None): raise RuntimeError(...)。"
+                            "脚本必须包含会自动失败的行为判据（assert、unittest 或条件抛错），"
+                            "只打印结果不算验证。实际入口调用和正式源码身份将在运行后由工具记录。"
                         )
                     return None
 
@@ -1274,6 +1394,7 @@ class AgentNetworkRunner:
                 formal_artifacts_only=artifact_workflow,
                 run_python_validator=run_python_validator,
                 tool_call_validator=tool_call_validator,
+                runtime_required_paths=(required_behavior_paths if run_python_validator else ()),
             )
         if agent_tool_registry is not None:
             system_content += "\n\n" + agent_tool_registry.system_context()
@@ -1345,8 +1466,25 @@ class AgentNetworkRunner:
             *request_history,                           # 产物任务只携带最近的有界历史，真实文件保留在共享工作区。
             {"role": "user", "content": user_content},
         ]
+        if phase_json_response:
+            if phase_tool_names != ():
+                raise ValueError("结构化审查阶段必须显式禁用全部工具")
+            # Keep role identity, but exclude ordinary handoff templates and
+            # previous candidate history from this single-purpose response.
+            messages = [
+                {"role": "system", "content": (
+                    f"你是{agent.spec.role.value}，严格执行本轮强制阶段要求。"
+                    "只输出一个完整JSON对象，不输出Markdown或角色交接正文。"
+                    + priority_prompt()
+                )},
+                {"role": "user", "content": f"原始任务：{task}\n{phase_instruction}"},
+            ]
         async with self.semaphore:
-            if agent_tool_registry is None:
+            if phase_json_response:
+                structured_complete = getattr(self.model_client, "complete_json", None)
+                reply = await (structured_complete(messages) if callable(structured_complete)
+                               else self.model_client.complete(messages))
+            elif agent_tool_registry is None:
                 reply = await self.model_client.complete(messages)
             else:
                 reply = await self.model_client.complete(
@@ -1435,12 +1573,433 @@ class AgentNetworkRunner:
         self._capture_verified_source_checkpoints()
         return {output.agent_id: output for output in outputs}
 
+    def preflight_implementation_contract(self, task: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """Use the same deterministic gates for a draft and for freezing."""
+        diagnostics = diagnose_contract_candidate(payload)
+        if diagnostics:
+            raise ImplementationContractError("契约预检发现全部可独立判定问题：" +
+                                              json.dumps(summarize_contract_diagnostics(diagnostics), ensure_ascii=False))
+        contract = normalize_contract(payload)
+        require_behavior_contract(contract)
+        require_fixture_contract(contract, task=task)
+        self.implementation_contract_artifact_text(contract)
+        return contract
+
+    def implementation_contract_artifact_text(self, contract: Mapping[str, Any]) -> str:
+        spec = next((item for item in self.functional_alias_plan.get("logical_deliverables", [])
+                     if isinstance(item, Mapping) and item.get("logical_id") == IMPLEMENTATION_CONTRACT_LOGICAL_ID), {})
+        return contract_artifact_text(contract, budget=int(spec.get("size_budget_chars") or 0))
+
+    def install_reviewed_contract(self, task: str, payload: Mapping[str, Any], expected_sha256: str) -> None:
+        """Bind the approved bytes in the fresh workspace before agents run."""
+        if not self.implementation_contract_required or self.tool_registry is None or self.implementation_contract is not None:
+            raise ValueError("当前运行不能安装已冻结契约")
+        parsed = self.preflight_implementation_contract(task, payload)
+        content = self.implementation_contract_artifact_text(parsed)
+        if hashlib.sha256(content.encode("utf-8")).hexdigest() != expected_sha256:
+            raise ValueError("当前执行配置生成的契约哈希与审查版本不同")
+        self._freeze_implementation_contract(parsed, payload, content)
+
+    @staticmethod
+    def validate_diagnostic_replay(plan, source_sha256, contract_sha256, case_ids) -> None:
+        if (
+            not isinstance(plan, dict) or plan.get("schema_version") != "1"
+            or plan.get("source_sha256") != source_sha256
+            or plan.get("contract_sha256") != contract_sha256
+            or not case_ids or not isinstance(plan.get("tester"), dict)
+            or set(plan["tester"]) != set(case_ids)
+        ):
+            raise ValueError("验收脚本计划必须匹配候选源码、冻结契约及全部用例编号")
+        scripts = [plan.get("developer"), *plan["tester"].values()]
+        for code in scripts:
+            if not isinstance(code, str) or not code.strip() or len(code) > 3000:
+                raise ValueError("验收脚本须为不超过3000字符的非空 Python 代码")
+            ast.parse(code)
+        if not AgentNetworkRunner._python_code_has_failure_oracle(plan["developer"]):
+            raise ValueError("Developer 独立脚本缺少可失败的业务判据")
+
+    def install_diagnostic_replay(self, plan: dict[str, Any]) -> None:
+        source = self.tool_registry.diagnostic_source if self.tool_registry else None
+        if self.network.topology.topology_id != "T3" or not source or not self.implementation_contract_binding:
+            raise ValueError("验收脚本计划只支持 T3 只读源码诊断")
+        self.validate_diagnostic_replay(
+            plan, source[1], self.implementation_contract_binding["sha256"],
+            self._implementation_contract_case_ids(),
+        )
+        self._diagnostic_replay = plan
+
+    async def _execute_diagnostic_replay(self, round_index: int) -> dict[str, AgentOutput]:
+        plan = self._diagnostic_replay
+        owners = self._logical_deliverable_owner_ids("primary_source", kind="source_code")
+        testers = tuple(agent_id for agent_id in self.network.agents if self._is_acceptance_tester(agent_id))
+        if len(owners) != 1 or len(testers) != 1 or owners[0] == testers[0]:
+            raise ValueError("验收脚本计划需要独立且唯一的源码 owner 和 Tester")
+        outputs = {}
+        for agent_id, scripts in (
+            (owners[0], {None: plan["developer"]}),
+            (testers[0], plan["tester"]),
+        ):
+            registry = self.agent_tool_registries[agent_id]
+            view = registry.restricted_to(
+                ("run_python",), scope_suffix="diagnostic_replay",
+                runtime_required_paths=tuple(self._current_code_artifact_versions()),
+            ) if registry is not None else None
+            if view is None:
+                raise ValueError("验收脚本计划需要源码 owner 和 Tester 的 Python 工具权限")
+            records = []
+            for case_id, script in scripts.items():
+                arguments = {"code": script}
+                if case_id is not None:
+                    arguments["acceptance_case_ids"] = [case_id]
+                records.append(record_to_dict(await view.execute("run_python", arguments)))
+            assignment = self.functional_alias_assignments.get(agent_id, {})
+            result = AgentOutput(
+                agent_id=agent_id, role=self.network.agents[agent_id].spec.role.value,
+                round_index=round_index, prompt_tokens=0, completion_tokens=0, model_requests=0,
+                content="程序在此角色的工具权限内执行操作者提供的只读诊断脚本；结论以本轨迹的实际证据判定。",
+                tool_calls=tuple(records), functional_alias=assignment.get("functional_alias"),
+                functional_requirement_id=assignment.get("requirement_id"),
+            )
+            self.trace.append(result)
+            outputs[agent_id] = result
+        return outputs
+
+    def _freeze_implementation_contract(self, parsed, raw, content):
+        self.implementation_contract_binding = self.tool_registry.freeze_scheduler_json_artifact(
+            IMPLEMENTATION_CONTRACT_LOGICAL_ID, content,
+            caller_scope=f"{self.network.topology.topology_id}/planner/alias=requirements_analysis/scheduler_contract_freeze",
+        )
+        self.implementation_contract = parsed
+        self.contract_quality = quality_assessment(contract_quality_findings(raw))
+
+    async def _generate_staged_contract(
+        self, task: str, current: dict[str, AgentOutput], planner_id: str,
+        candidate: AgentOutput | None, round_index: int,
+    ) -> tuple[dict[str, Any], list[Any], list[str]]:
+        async def ask(instruction: str, *, field_patch_log: dict[str, Any] | None = None) -> dict[str, Any]:
+            replies = await self._run_batch_with_phase(
+                (planner_id,), task, {planner_id: ()}, round_index, instruction,
+                authoritative_artifact_refresh=True, phase_tool_names=(), phase_json_response=True,
+            )
+            current.update(replies)
+            content = replies[planner_id].content
+            if field_patch_log is None:
+                return extract_contract_payload(content)
+            patch, removed = extract_staged_field_patch(content)
+            if removed:
+                field_patch_log["trailing_json_closers_removed"] = removed
+            return patch
+
+        def dump(value: Any) -> str:
+            return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+        def record(phase: str, outcome: str, error: str = "", **evidence: Any) -> None:
+            self.contract_repair_history.append({"phase": phase, "outcome": outcome, "error": error, **evidence})
+
+        rules = None
+        error = "尚无Planner规则输出"
+        unresolved: list[Any] = []
+        repaired_decisions: set[str] = set()
+        rejected_scopes: set[tuple[str, ...]] = set()
+        attempted_object_patches: set[str] = set()
+        rebuilt = False
+        tried_behavior_rebuild = False
+        tried_final_patch = False
+        try:
+            if candidate is not None:
+                rules = extract_contract_payload(candidate.content)
+        except ImplementationContractError as exc:
+            error = str(exc)
+            record("rules", "rejected", error)
+
+        for attempt in range(7):
+            issues = contract_rule_stage_diagnostics(rules) if rules is not None else []
+            if rules is not None and any(issue["kind"] == "invalid_expression" for issue in issues):
+                program_patch = staged_object_syntax_patch(rules, issues)
+                if program_patch and program_patch["base_sha256"] not in attempted_object_patches:
+                    attempted_object_patches.add(program_patch["base_sha256"])
+                    scope = [edit["path"] for edit in program_patch["edits"]]
+                    targets = [i for i in issues if i["kind"] == "invalid_expression" and i["paths"][0] in scope]
+                    try:
+                        normalized = apply_contract_patch(rules, program_patch, scope)
+                        guard_contract_patch(rules, normalized, diagnose=contract_rule_stage_diagnostics, targets=targets)
+                    except ImplementationContractError as exc:
+                        record("rules", "rejected", str(exc), repair_mode="object_syntax", allowed_paths=scope)
+                    else:
+                        rules = normalized
+                        issues = contract_rule_stage_diagnostics(rules)
+                        record("rules", "candidate_staged", repair_mode="object_syntax", allowed_paths=scope,
+                               program_patch=program_patch, candidate_sha256=contract_payload_hash(rules))
+                        rejected_scopes.clear()
+            if rules is not None and not issues:
+                break
+            if rules is not None and isinstance(rules.get("unresolved"), list):
+                for item in rules["unresolved"]:
+                    if item not in unresolved:
+                        unresolved.append(item)
+            unsafe = [issue for issue in issues if issue["kind"] == "unsafe_operation"]
+            uncovered = [issue for issue in issues if issue["kind"] == "unlinked_decision"]
+            final_patch = (not tried_final_patch and 1 <= len(unsafe) <= 2 and 1 <= len(uncovered) <= 2
+                           and len(issues) == len(unsafe) + len(uncovered))
+            last_repair = self.contract_repair_history[-1] if self.contract_repair_history else {}
+            if attempt >= 5 and (attempt > 5 or not final_patch or last_repair.get("outcome") != "candidate_staged"):
+                raise RuntimeError("Planner规则阶段未通过静态预检：" + (dump(issues) if issues else error))
+            behavior_rebuild = bool(issues) and issues[0]["kind"] == "missing_input_dependent_behavior"
+            if behavior_rebuild and tried_behavior_rebuild:
+                raise RuntimeError("Planner业务规则重建未通过静态预检：" + error)
+            groups = staged_rule_repair_groups(issues)
+            targets, scope = next(((targets, fields) for targets, fields in groups if fields not in rejected_scopes),
+                                  groups[0] if groups else (issues[:1], ()))
+            syntax = bool(targets) and all(i["kind"] in ("invalid_predicate", "invalid_expression") for i in targets)
+            coverage_only = bool(issues) and all(i["kind"] == "unlinked_decision" for i in issues)
+            if coverage_only:
+                targets = issues
+            open_items = rules.get("unresolved") if rules is not None else None
+            structural = any(issue["kind"] == "structure" and
+                             (issue["paths"] != ["/unresolved"] or not isinstance(open_items, list))
+                             for issue in issues)
+            unresolved_group = None
+            if not (syntax or structural):
+                unresolved_group = next((group for group in staged_unresolved_repair_groups(open_items, unsafe)
+                                         if group[1] not in rejected_scopes), None)
+                if unresolved_group:
+                    target, scope, resolve_items = unresolved_group
+                    targets = [target]
+            semantic_count = sum(i["kind"] in ("result_conflict", "output_path_overlap", "invalid_override")
+                                 for i in issues)
+            condition_group = None
+            if rules is not None and not (coverage_only or structural or syntax or unresolved_group) and semantic_count >= 4:
+                condition_group = next((group for group in shared_condition_repair_groups(rules, issues)
+                                        if 2 * len(group[0]) >= semantic_count and group[1] not in rejected_scopes), None)
+                if condition_group:
+                    targets, scope, anchor, predicate_path = condition_group
+            output_group = None
+            if rules is not None and not (structural or syntax or unresolved_group or condition_group):
+                output_group = next((group for group in staged_output_shape_groups(rules, issues)
+                                     if 2 * len(group[0]) >= semantic_count and group[1] not in rejected_scopes), None)
+                if output_group:
+                    targets, scope, output_path = output_group
+            rules_text = dump(rules) if rules is not None else ""
+            rebuild_due = (rules is not None and bool(scope) and not rebuilt and not structural and not syntax
+                           and (semantic_count >= max(4, 2 * len(rules["behavior_rules"])) or len(rejected_scopes) >= 2))
+            heavy_draft = len(rules_text) > 16000 or (candidate is not None and candidate.completion_tokens >= 6144)
+            rebuild = behavior_rebuild or (
+                rebuild_due and not (condition_group or unresolved_group or output_group or heavy_draft or final_patch)
+            )
+            allowed = list(scope) if not rebuild and (syntax or not structural) else []
+            if final_patch:
+                targets = issues
+                allowed = sorted({path for issue in unsafe for path in issue["paths"] if path.endswith(("/when", "/then"))})
+            instruction = "本轮目标诊断：" + dump(targets) + "\n上次提交结果：" + error
+            if rules is not None:
+                instruction += "\n当前草案：" + rules_text
+                if any(i["kind"] == "output_path_overlap" for i in targets):
+                    instruction += ("\n保留完整业务输出对象的字段和值。把判定状态放在统一的独立结果路径；"
+                                    "当两个分支应互斥时，修输入前提而不是拆平输出对象。")
+                if output_group:
+                    instruction += (f"\n【同一输出对象冲突】保留写入整体 {output_path} 的规则。"
+                                    "只修授权的子字段规则，不得用同义键隐藏同一个业务状态的冲突。")
+                if rebuild or (allowed and not syntax):
+                    examples = staged_conflict_examples(rules, issues if rebuild else targets)
+                    if examples:
+                        instruction += ("\n程序复现的共同命中输入和不同结果：" + dump(examples)
+                                        + "。按原题判断这些输入应进入的分支；修复通用条件，"
+                                          "不得只排除示例字面值或把输出状态改成同义路径。")
+            repair_mode = ("final_patch" if final_patch else "unresolved_patch" if unresolved_group
+                           else "condition_patch" if condition_group else "coverage" if coverage_only
+                           else "output_shape_patch" if output_group
+                           else "behavior_rebuild" if behavior_rebuild
+                           else "rebuild" if rebuild else "patch" if allowed else "format")
+            repair_log = {"repair_mode": repair_mode, "targets": targets}
+            if rebuild_due and heavy_draft:
+                repair_log["rebuild_skipped"] = "draft_output_budget"
+            try:
+                if final_patch:
+                    tried_final_patch = True
+                    missing = {issue["decision_id"] for issue in uncovered}
+                    patch = await ask(
+                        "【少量剩余规则合并修复】先修可执行前提：读取或转换必须由同一规则的真实输入条件保证；"
+                        "原题规定缺失时拒绝或使用默认值的，要落实对应分支，不能只让缺失输入落空。"
+                        "再为缺覆盖决策提供经实际规则能观察到的结果。"
+                        "有先后顺序的错误要让共同触发场景得到唯一结果，并保留能报告的具体字段。"
+                        f"edits只允许修改 {dump(allowed)}，links只可追加本轮缺覆盖的decision。"
+                        f"new_rules最多{DECISION_COVERAGE_MAX_NEW_RULES}条，与本轮缺覆盖或前提问题直接相关。"
+                        f"当前草案哈希={contract_payload_hash(rules)}。"
+                        '返回 {"base_sha256":"当前草案哈希","edits":[{"op":"set","path":"允许路径","value":修正值}],'
+                        '"links":{},"new_rules":[]}。\n' + instruction
+                    )
+                    proposed = apply_final_rule_patch(rules, patch, allowed, missing)
+                    guard_contract_patch(rules, proposed, diagnose=contract_rule_stage_diagnostics, targets=targets)
+                    remaining = contract_rule_stage_diagnostics(proposed)
+                    if remaining:
+                        raise ImplementationContractError("合并补丁未清除全部剩余规则问题：" + dump(remaining))
+                    repaired_decisions.update(missing)
+                elif coverage_only:
+                    missing = {issue["decision_id"] for issue in targets}
+                    patch = await ask(
+                        "【决策覆盖修复】只补当前未关联的决策。只有既有条件与结果已落实该决策时才能追加引用；"
+                        "确需额外业务行为时添加独立且可执行的规则，不得为流程或报告要求编造行为。"
+                        f"同一个决策可以由多条互斥规则覆盖，整份补丁最多新增{DECISION_COVERAGE_MAX_NEW_RULES}条。"
+                        '缺失与null、类型不符分开；默认表达式写{"$op":"default","path":"input.port","value":8080}。'
+                        "既有规则条件、结果和覆盖关系保持原值。返回一个JSON对象："
+                        '{"base_sha256":"当前草案哈希","links":{"已有规则ID":["缺覆盖的decision ID"]},"new_rules":[]}。'
+                        f"当前草案哈希={contract_payload_hash(rules)}。\n" + instruction
+                    )
+                    proposed = apply_decision_coverage_patch(rules, patch, missing)
+                    guard_contract_patch(rules, proposed, diagnose=contract_rule_stage_diagnostics, targets=targets)
+                    pending = {issue["decision_id"] for issue in contract_rule_stage_diagnostics(proposed)
+                               if issue["kind"] == "unlinked_decision"}
+                    repaired_decisions.update(missing - pending)
+                elif rebuild:
+                    if behavior_rebuild:
+                        tried_behavior_rebuild = True
+                        repair_log["base_sha256"] = contract_payload_hash(rules)
+                    else:
+                        rebuilt = True
+                    affected_indices = {int(path.split("/")[2]) for issue in issues for path in issue["paths"]
+                                        if re.match(r"/behavior_rules/\d+/", path)}
+                    protected_rules = {row["id"]: row for index, row in enumerate(rules["behavior_rules"])
+                                       if not behavior_rebuild and index not in affected_indices and isinstance(row, dict)
+                                       and isinstance(row.get("id"), str)}
+                    rebuild_instruction = (
+                        "【业务规则重建】依据原题写出程序对实际输入的处理规则。至少一条通用规则应能让"
+                        "两组不同合法输入得到不同的、可核验的业务结果。保留必要的拒绝分支。"
+                        "工作区权限、协作阶段和复测通过状态由运行器与执行证据校验；"
+                        "不得仅把这些流程状态放进输入来决定业务产物。"
+                        if behavior_rebuild else
+                        "【关联分支重建】当前多条规则的触发条件和结果交叠。先把输入格式和版本分开，"
+                        "再成组处理成功、各错误及共同触发的错误。优先去掉重复的分支表达，"
+                        "给每个输入指定唯一的结果。"
+                    )
+                    preserved_fields = "objective、decisions、invariants及unresolved" if behavior_rebuild else (
+                        "objective、decisions及invariants"
+                    )
+                    proposed = await ask(contract_rule_stage_prompt() + "\n" + rebuild_instruction
+                        + f"保留{preserved_fields}的原值。"
+                        "保留未涉及规则的ID和完整内容，规则ID列表=" + dump(sorted(protected_rules))
+                        + "。只提交规则草案，不提交验收用例。\n其他分组的代表诊断："
+                        + dump([group[:2] for group, fields in groups[:6] if fields != scope])
+                        + "\n" + instruction)
+                    protected_fields = ("objective", "decisions", "invariants", "unresolved") if behavior_rebuild else (
+                        "objective", "decisions", "invariants"
+                    )
+                    if any(proposed.get(key) != rules[key] for key in protected_fields):
+                        raise ImplementationContractError(f"规则重建不得改写{preserved_fields}")
+                    remaining = contract_rule_stage_diagnostics(proposed)
+                    if len(remaining) >= len(issues):
+                        raise ImplementationContractError("规则重建未减少预检问题")
+                    new_rows = proposed.get("behavior_rules")
+                    if not isinstance(new_rows, list):
+                        raise ImplementationContractError("规则重建缺少行为规则")
+                    new_rules = {row["id"]: row for row in new_rows if isinstance(row, dict)
+                                 and isinstance(row.get("id"), str)}
+                    if any(new_rules.get(key) != row for key, row in protected_rules.items()):
+                        raise ImplementationContractError("规则重建不得改写未涉及诊断的规则")
+                    guard_contract_patch(rules, proposed, diagnose=contract_rule_stage_diagnostics)
+                elif allowed:
+                    if unresolved_group:
+                        instruction += (
+                            "\n【关联未决事项修复】同时修复上述规则和它直接关联的未决事项。"
+                            "若要报告未知字段，从真实业务对象的额外键派生结果，可用"
+                            '{"$op":"preserve_unknown","path":"input","known":["port"]}，'
+                            "不能复制没有来源的字段名。只有规则已落实该事项时才从/unresolved删除它，"
+                            "其余事项原样保留。本轮允许处理的事项：" + dump(resolve_items)
+                        )
+                    if condition_group:
+                        instruction += (f"\n【共同前提补丁】规则 {anchor} 与这些规则只有 {predicate_path} 的适用范围需要区分。"
+                                        "保持该规则及结果不变；若原题要求它处理此分支，对各相关when补齐统一前提。"
+                                        "原有条件均须保留。")
+                    patch = await ask(instruction + "\n本轮只返回字段补丁。"
+                        + ("只修改列出的规则及其未决事项，保留其余行为。"
+                           if unresolved_group else
+                           "在一份补丁中修复尽可能多的目标语法；所有有效条件、结果和值须保留，只纠正语法。"
+                           '缺失写{"$present":false}，没有$missing；$int_range的min/max为整数。'
+                           '布尔类型判断写{"$type":"boolean"}，不要用$convertible:boolean。'
+                           + CONDITION_INPUT_GUIDANCE
+                           + CONTRACT_EXPRESSION_GUIDANCE if syntax else
+                           "本轮同期修复共享规则的冲突。核对条件分别成立与共同成立的情况，"
+                           "保留原题规定的分支与错误处理。不要删除触发前提或通过改名避开冲突。"
+                           "同一结果字段只由合适的终结分支写入。")
+                        + f"base_sha256={contract_payload_hash(rules)}；只允许修改 {dump(allowed)}。"
+                        '返回 {"base_sha256":"上述哈希","edits":[{"op":"set","path":"允许路径","value":修正值}]}。',
+                        field_patch_log=repair_log)
+                    proposed = apply_contract_patch(rules, patch, allowed,
+                                                    resolve_items=resolve_items if unresolved_group else ())
+                    if condition_group:
+                        validate_condition_narrowing(rules, proposed, patch["edits"], predicate_path=predicate_path)
+                    guard_contract_patch(rules, proposed, diagnose=contract_rule_stage_diagnostics, targets=targets)
+                else:
+                    proposed = await ask(contract_rule_stage_prompt() + "\n" + instruction)
+                    if rules is not None:
+                        invalid_fields = {path.split("/")[1] for issue in issues for path in issue["paths"]}
+                        for key in ("objective", "decisions", "invariants"):
+                            if rules.get(key) and key not in invalid_fields and proposed.get(key) != rules[key]:
+                                raise ImplementationContractError(f"规则阶段格式修复不得改写已有 {key}")
+                        if rules.get("unresolved") == [] and all(
+                            issue["kind"] == "structure" and not issue["paths"] for issue in issues
+                        ) and proposed.get("behavior_rules") != rules.get("behavior_rules"):
+                            raise ImplementationContractError("规则阶段外层结构修复不得改写行为规则")
+                rules = proposed
+                error = ""
+                rejected_scopes.clear()
+                record("rules", "candidate_staged", candidate_sha256=contract_payload_hash(rules), allowed_paths=allowed,
+                       **repair_log)
+            except ImplementationContractError as exc:
+                error = str(exc)
+                if allowed:
+                    rejected_scopes.add(scope)
+                record("rules", "rejected", error, allowed_paths=allowed,
+                       **repair_log)
+
+        rule_hash = contract_payload_hash(rules)
+        record("rules", "preflight_passed", candidate_sha256=rule_hash)
+        fixture_request = (
+            "【验收夹具阶段】规则已通过静态预检。只返回一个对象，唯一字段为 acceptance_cases。"
+            '每项为{"id":"AC1","rule_ids":["R1"],"when":"实际操作","fixture":{"input":{"port":"8080"}}}。'
+            "每个夹具只代表一个真实执行阶段，填写完整输入和规则读取的客观事实。"
+            "每条规则和每个decision都须覆盖，通用转换规则须有不同合法值。程序从规则派生期望。"
+            '文件快照用可选 checks:[{"op":"same_sha256","before":"input_before","after":"input_after"}]，'
+            "还支持same_bytes和json_equal。不得提交规则、额外期望或decision_ids。\n"
+            + ("本轮补齐的decision为 " + dump(sorted(repaired_decisions))
+               + "。逐项阅读requirement；每个独立结果分支都要有单独夹具和对应规则。"
+                 "若条款区分缺失、显式null、类型不符或正常值，分别造真实输入并覆盖各自结果。\n"
+               if repaired_decisions else "")
+            + CONDITION_INPUT_GUIDANCE + "\n已通过预检的规则：" + dump(rules)
+        )
+        protected: dict[str, Any] = {}
+        error = ""
+        for _ in range(3):
+            try:
+                reply = await ask(fixture_request + ("\n上次提交结果：" + error + "\n已通过局部检查的夹具须保留：" + dump(protected) if error else ""))
+                if reply.keys() != {"acceptance_cases"} or not isinstance(reply["acceptance_cases"], list):
+                    raise ImplementationContractError("夹具阶段只能提交 acceptance_cases 数组")
+                cases = reply["acceptance_cases"]
+                if any(case not in cases for case in protected.values()):
+                    raise ImplementationContractError("夹具修复改写了已通过局部检查的用例")
+                combined = {**rules, "acceptance_cases": cases}
+                issues = diagnose_contract_candidate(combined)
+                invalid_indexes = {int(path.split("/")[2]) for issue in issues for path in issue["paths"]
+                                   if re.match(r"/acceptance_cases/\d+(?:/|$)", path)}
+                if issues and not any(issue["kind"] == "full_validation" for issue in issues):
+                    protected.update({case["id"]: case for i, case in enumerate(cases)
+                                      if i not in invalid_indexes and isinstance(case, dict)
+                                      and isinstance(case.get("id"), str)})
+                self.preflight_implementation_contract(task, combined)
+                record("fixtures", "preflight_passed", candidate_sha256=contract_payload_hash(combined), rules_sha256=rule_hash,
+                       coverage_decisions=sorted(repaired_decisions))
+                return combined, unresolved, sorted(repaired_decisions)
+            except ImplementationContractError as exc:
+                error = str(exc)
+                record("fixtures", "rejected", error, rules_sha256=rule_hash)
+        raise RuntimeError("Planner夹具阶段未通过正式契约预检：" + error)
+
     async def _ensure_implementation_contract(
         self,
         task: str,
         outputs: Mapping[str, AgentOutput],
         *,
         round_index: int,
+        review_only: bool = False,
     ) -> dict[str, AgentOutput]:
         """Freeze one Planner-authored contract before final software delivery."""
 
@@ -1478,10 +2037,58 @@ class AgentNetworkRunner:
 
         parsed: dict[str, Any] | None = None
         error_text = "尚无Planner契约输出"
+        revision_base: dict[str, Any] | None = None
+        revision_ids: set[str] = set()
+        raw_base: dict[str, Any] | None = None
+        patch_paths: list[str] = []
+        active_group = None
+        group_baseline = None
+        initial_issues = None
+        previous_issues = None
+
+        def parse_freezable_contract(content: str) -> dict[str, Any]:
+            nonlocal raw_base
+            raw_base = extract_contract_payload(content)
+            self.contract_static_notes = contract_static_notes(raw_base)
+            self.contract_quality = quality_assessment(contract_quality_findings(raw_base))
+            contract = self.preflight_implementation_contract(task, raw_base)
+            if revision_base is not None:
+                validate_contract_revision(revision_base, contract, revision_ids)
+            return contract
+
         candidate = latest_candidate()
+        if self.staged_contract_generation and not review_only:
+            raw_base, resolved_items, coverage_decisions = await self._generate_staged_contract(
+                task, current, planner_id, candidate, round_index,
+            )
+            parsed = parse_freezable_contract(json.dumps(raw_base, ensure_ascii=False))
+            review_error = await self._review_contract_consistency(
+                task, parsed, current, round_index=round_index, resolved_items=resolved_items,
+                coverage_decisions=coverage_decisions,
+            )
+            if review_error is not None:
+                revised = await self._repair_staged_review_conflict(
+                    task, current, planner_id, round_index, raw_base, parsed, review_error,
+                )
+                if revised is not None:
+                    parsed = parse_freezable_contract(json.dumps(revised, ensure_ascii=False))
+                    review_error = await self._review_contract_consistency(
+                        task, parsed, current, round_index=round_index, resolved_items=resolved_items,
+                        coverage_decisions=coverage_decisions,
+                    )
+            if review_error is not None:
+                self.contract_repair_history.append({"phase": "review", "outcome": "rejected", "error": review_error})
+                raise RuntimeError("Planner契约未通过独立冻结审查：" + review_error)
+            frozen_text = self.implementation_contract_artifact_text(parsed)
+            self._freeze_implementation_contract(parsed, raw_base, frozen_text)
+            current[planner_id] = replace(current[planner_id], content=(
+                "程序合并规则和验收夹具、完成独立审查后冻结的契约：\n"
+                "```implementation_contract\n" + frozen_text + "```"
+            ))
+            return current
         if candidate is not None:
             try:
-                parsed = extract_contract(candidate.content)
+                parsed = parse_freezable_contract(candidate.content)
             except ImplementationContractError as exc:
                 error_text = str(exc)
 
@@ -1490,22 +2097,149 @@ class AgentNetworkRunner:
         # bounded budgets.  Otherwise two formatting mistakes can consume the
         # only chances before the model ever receives the first semantic error.
         format_recoveries = 0
+        structure_recoveries = 0
+        snapshot_recoveries = 0
         semantic_recoveries = 0
         total_recoveries = 0
+        t3_replans = 0
+        semantic_replanned = False
+        t3_review_context = {}
+        t3_recovery = self.network.topology.topology_id == "T3"
+        snapshot_schema = (
+            'checks 只能是数组，例如 [{"op":"same_sha256","before":"input_before","after":"input_after"}]。'
+            "op 仅允许 same_bytes、same_sha256、json_equal；before/after 是不同的真实快照标识。"
+            "业务返回码和 JSON 字段由规则派生。已有合法快照检查必须保留。"
+        )
 
         def recovery_kind(message: str) -> str:
-            return (
-                "format"
-                if message == "尚无Planner契约输出"
-                or message.startswith("必须恰好包含一个")
-                or message.startswith("契约JSON不可解析")
-                or message.startswith("契约JSON顶层不是")
-                else "semantic"
-            )
+            if message.startswith("补丁快照字段无效"):
+                return "format"
+            return contract_recovery_kind(message)
 
-        while parsed is None:
+        while True:
+            if parsed is not None:
+                review_error = await self._review_contract_consistency(
+                    task, parsed, current, round_index=round_index, **t3_review_context
+                )
+                if review_error is None:
+                    break
+                error_text = review_error
+                revision_base = parsed
+                revision_ids = set(re.findall(r"(?<![A-Za-z0-9_])(?:D|AC|R)\d+(?![A-Za-z0-9_])", review_error))
+                parsed = None
+            if review_only or total_recoveries >= 4:
+                break
+            unresolved_replan = t3_recovery and raw_base is not None and raw_base.get("unresolved") != []
+            if raw_base is not None and revision_base is None and not semantic_replanned:
+                issues = diagnose_contract_candidate(raw_base)
+                semantic_replan = not any(
+                    i["kind"] in {"structure", "invalid_predicate", "invalid_expression"} for i in issues
+                ) and (
+                    any(i["kind"] == "output_path_overlap" for i in issues)
+                    or any(i["kind"] == "result_conflict" and not i.get("valid_override_directions") for i in issues)
+                    or (semantic_recoveries >= 2 and bool(issues))
+                    or (error_text.startswith("紧凑契约超过登记预算")
+                        and not contract_patch_paths(raw_base, error_text))
+                )
+            else:
+                semantic_replan = False
+            if unresolved_replan or semantic_replan:
+                if unresolved_replan:
+                    if t3_replans >= 2:
+                        break
+                    t3_replans += 1
+                else:
+                    semantic_replanned = True
+                total_recoveries += 1
+                baseline = raw_base
+                unresolved = baseline.get("unresolved")
+                issues = diagnose_contract_candidate(baseline)
+                groups = build_repair_groups(baseline, issues)
+                instruction = (
+                    "字段补丁无法处理顶层 unresolved 缺失、类型异常或非空的问题。本轮输出一份完整候选JSON，"
+                    "先在规则和用例中明确每项未决事项的处理。仅在有原题依据并已经落实到规则与用例时才清空unresolved。"
+                    "确实无法确认的事项继续留在unresolved。"
+                    if unresolved_replan else
+                    "本轮从本次任务的原始要求和当前草案重建行为分支，只输出一份完整候选JSON。"
+                    "不要继续堆叠字段补丁或借用任何历史题目的契约。先划分完整成功分支与失败分支，再定义字段映射。"
+                    "如果两个错误可同时成立，按原题明确优先级或聚合结果，并覆盖共同命中的真实夹具。"
+                    "同一对象只采用整对象构造或子字段赋值一种表达。复制或转换必须有相应输入前提。"
+                    "覆盖关系只在例外条件确实严格细化时使用；否则拆分互斥条件。"
+                )
+                recovered = await self._run_batch_with_phase(
+                    (planner_id,), task, {planner_id: ()}, round_index,
+                    instruction
+                    + "保留目标、不变量、原有decision需求和全部AC编号顺序；保留已通过夹具的预期和检查。"
+                    "候选须经过静态预检和既有Reviewer确认。"
+                    + ("本轮超出登记预算，优先消除重复表达并合并等价规则；不得丢失用例和已确认行为。"
+                       if error_text.startswith("紧凑契约超过登记预算") else "")
+                    + snapshot_schema + "\n上次错误：" + error_text
+                    + "\n程序诊断：" + json.dumps(summarize_contract_diagnostics(issues), ensure_ascii=False)
+                    + "\n原候选：" + json.dumps(baseline, ensure_ascii=False, separators=(",", ":"))
+                    + "\n" + contract_prompt(json_only=True),
+                    authoritative_artifact_refresh=True, phase_tool_names=(), phase_json_response=True,
+                )
+                current.update(recovered)
+                try:
+                    proposed = extract_contract_payload(recovered[planner_id].content)
+                    preflight = self.preflight_implementation_contract(task, proposed)
+                    for key in ("objective", "invariants"):
+                        if proposed.get(key) != baseline.get(key):
+                            raise ImplementationContractError(f"完整候选恢复不得改写 {key}")
+                    for key in ("decisions", "acceptance_cases"):
+                        old = [row["id"] for row in baseline[key]]
+                        if [row["id"] for row in proposed[key]][:len(old)] != old:
+                            raise ImplementationContractError(f"完整候选恢复必须保留 {key} 的编号顺序")
+                    if isinstance(unresolved, list) and unresolved and proposed.get("behavior_rules") == baseline.get("behavior_rules"):
+                        raise ImplementationContractError("T3 未决事项必须落实到行为规则，不能只清空 unresolved")
+                    malformed = {path for issue in contract_structure_issues(baseline) for path in issue["paths"]}
+                    for index, row in enumerate(baseline["acceptance_cases"]):
+                        if row.get("checks") and f"/acceptance_cases/{index}/checks" not in malformed:
+                            if proposed["acceptance_cases"][index].get("checks") != row["checks"]:
+                                raise ImplementationContractError(f"完整候选恢复须保留 {row['id']} 的快照检查")
+                    validate_group_invariants(baseline, proposed, groups[0] if groups else {"protected_case_indices": []})
+                    raw_base, parsed = proposed, preflight
+                    active_group, group_baseline, patch_paths = None, None, []
+                    if isinstance(unresolved, list) and unresolved:
+                        t3_review_context = {"resolved_items": unresolved}
+                    self.contract_static_notes = contract_static_notes(proposed)
+                    self.contract_quality = quality_assessment(contract_quality_findings(proposed))
+                    self.contract_repair_history.append({
+                        "outcome": "replan_ready_for_review", "candidate_sha256": contract_payload_hash(proposed),
+                    })
+                except (ValueError, KeyError, TypeError) as exc:
+                    error_text = str(exc)
+                    self.contract_repair_history.append({
+                        "outcome": "replan_rejected", "error": error_text,
+                        "candidate_sha256": contract_payload_hash(baseline),
+                    })
+                continue
+            snapshot_paths = contract_snapshot_patch_paths(raw_base) if raw_base is not None else []
+            if raw_base is not None and active_group is None and not snapshot_paths:
+                current_issues = diagnose_contract_candidate(raw_base)
+                if initial_issues is None:
+                    initial_issues = current_issues
+                groups = build_repair_groups(raw_base, current_issues)
+                active_group = groups[0] if groups else None
+                group_baseline = json.loads(json.dumps(raw_base))
             kind = recovery_kind(error_text)
-            if kind == "format":
+            if (
+                active_group is not None
+                and (kind != "format" or error_text.startswith("契约补丁路径校验失败"))
+                and not error_text.startswith("补丁引入新错误")
+            ):
+                scoped = group_pending_issues(raw_base, active_group, diagnose_contract_candidate(raw_base))
+                if scoped:
+                    kind = recovery_kind("当前修复组诊断：" + json.dumps(scoped, ensure_ascii=False))
+            if snapshot_paths:
+                if snapshot_recoveries >= 2:
+                    break
+                snapshot_recoveries += 1
+                patch_paths = snapshot_paths
+                active_group = None
+                kind = "snapshot"
+                kind_attempt = snapshot_recoveries
+            elif kind == "format":
                 if format_recoveries >= 2:
                     break
                 format_recoveries += 1
@@ -1513,6 +2247,15 @@ class AgentNetworkRunner:
                 kind_instruction = (
                     "这是格式恢复：正文中不要出现任何围栏示例、旧契约副本或第二个JSON代码块；"
                     "只在回复最末尾输出一份implementation_contract围栏。"
+                )
+            elif kind == "structure":
+                if structure_recoveries >= 2:
+                    break
+                structure_recoveries += 1
+                kind_attempt = structure_recoveries
+                kind_instruction = (
+                    "这是结构恢复：只修复列出的字段缺失、类型或受限语法错误。"
+                    "rationale可省略，不编造理由；保留业务规则语义。"
                 )
             else:
                 if semantic_recoveries >= 2:
@@ -1527,6 +2270,20 @@ class AgentNetworkRunner:
                     "变空、删除或改值；必须选择一套可同时实现和自动验证的唯一规则。"
                 )
             total_recoveries += 1
+            if raw_base is not None:
+                if not patch_paths:
+                    structural_issues = [
+                        i for i in group_pending_issues(
+                            raw_base, active_group, diagnose_contract_candidate(raw_base),
+                        )
+                        if i["kind"] in {"structure", "invalid_predicate", "invalid_expression"}
+                    ] if active_group and kind == "structure" else []
+                    if structural_issues:
+                        patch_paths = contract_patch_paths(raw_base, json.dumps(structural_issues, ensure_ascii=False))
+                    else:
+                        patch_paths = active_group["paths"] if active_group else contract_patch_paths(raw_base, error_text)
+                if not patch_paths:
+                    raise RuntimeError("候选JSON已保留，但当前诊断无法生成安全字段补丁范围：" + error_text)
             context = tuple(
                 item for agent_id, item in current.items() if agent_id != planner_id
             )
@@ -1535,38 +2292,419 @@ class AgentNetworkRunner:
                 task,
                 {planner_id: context},
                 round_index,
-                (
+                ((
+                    "这是基于原始JSON候选的定向补丁恢复。本轮只修已有且格式错误的文件快照，不调用工具。"
+                    f"base_sha256={contract_payload_hash(raw_base)}；允许路径="
+                    + json.dumps(snapshot_paths, ensure_ascii=False)
+                    + "。只用 op=set；不要删除或修改其他字段。"
+                    + snapshot_schema
+                    + "原 checks 内的退出码、输出内容等业务断言不能当作快照。业务规则的修复留给后续阶段。"
+                    + '只输出紧凑JSON对象 {"base_sha256":"上述哈希","edits":[{"op":"set","path":"允许的字段","value":[]}]}。'
+                    + "原始候选：" + json.dumps(raw_base, ensure_ascii=False, separators=(",", ":"))
+                ) if snapshot_paths else (
+                    "这是基于原始JSON候选的定向补丁恢复。不要重写完整契约，不调用工具。"
+                    f"第{kind_attempt}次{kind}恢复；当前错误：{error_text}。"
+                    "下一份补丁仅能使用下面的完整允许路径列表，每条至多一次。诊断或示例提到的其他"
+                    "路径不增加权限。若上一份包含越权项，删除该项并重新提交本组的合法修改。"
+                    + ("超预算时只可精简或删除列表中已存在的可选 rationale；禁止新增说明。"
+                       if error_text.startswith("紧凑契约超过登记预算") else "")
+                    + f"base_sha256={contract_payload_hash(raw_base)}；允许路径="
+                    + json.dumps(patch_paths, ensure_ascii=False)
+                    + "；当前修复组=" + json.dumps({k: active_group[k] for k in (
+                        "id", "targets", "resources", "tier", "protected_case_indices")}
+                        if active_group else None, ensure_ascii=False)
+                    + "。只修复本组及必要依赖；保留已有requirement及受保护夹具。补充规则覆盖时，可追加夹具确实命中且不改变预期结果的引用。"
+                    "本组可分步推进，但目标全解决才算完成。"
+                    + '。只输出JSON对象{"base_sha256":"上述哈希","edits":[{"op":"set",'
+                    '"path":"允许的字段路径","value":"替换值"}]}。只有现有可选字段允许用op=remove；'
+                    "缺失字段不能删除，合法 checks 必须保留。"
+                    "字段值必须符合契约schema；overrides是ID字符串数组，例外条件放自身when。"
+                    '替换规则when时使用[{"path":"属性路径","predicate":条件}]数组；'
+                    "同路径多条件写多个条目，由程序逻辑与合并，不得重复JSON对象键。"
+                    "指定修复目标是当前候选诊断条目；本次必须解决至少一条，保留同一错误只改说明会被拒绝。"
+                    '否定类型写{"$not":{"$type":"string"}}，不能把$not放在$type里面。'
+                    '整数转换用{"$convertible":"integer"}，范围用{"$int_range":{"min":0}}；'
+                    "number包含整数和小数，不能表示仅小数。不能引用无来源的虚拟标记。"
+                    '输出字段用output.port等点分路径；构造整个对象用{"$op":"object","fields":{"port":{"$op":"int","path":"input.port"}}}。'
+                    "不要同时赋值output与output.port；嵌套表达式不能放在普通字面对象内。"
+                    "不能修改未授权字段，不能新增/删除整个条目，不能改objective/invariants。"
+                    + snapshot_schema
+                    + CONDITION_INPUT_GUIDANCE + "原始候选："
+                    + json.dumps(raw_base, ensure_ascii=False, separators=(",", ":"))
+                ) if raw_base is not None else (
                     f"这是统一实现契约的第{kind_attempt}次{kind}恢复（总恢复"
                     f"{total_recoveries}/4）。上一份输出无效：{error_text}。"
                     + kind_instruction
-                    + "只重新交付完整需求规格和回复末尾唯一的 implementation_contract JSON代码块；"
+                    + ("本次允许修订的条目ID=" + json.dumps(sorted(revision_ids))
+                       + "；程序会拒绝无关条目、objective及invariants的改写。"
+                       if revision_base is not None else "")
+                    + "本恢复阶段使用接口JSON对象模式，只输出完整紧凑JSON对象，不加Markdown围栏；"
+                    "不要重写规格正文、示例、表格、解释或交接说明。契约本身就是完整需求规格。"
+                    "沿用上一候选的接口、字段和decision ID，针对已报告错误修正，避免每次重设计。"
+                    "用简短rationale消除重复叙述，目标JSON不超过10000字符，确保在输出额度内闭合；"
+                    "不能通过删除必答规则或AC覆盖来缩短。"
                     "必须消除全部unresolved，明确所有会影响实现与测试的接口、字段、默认值、转换、"
                     "错误和验收预期。不得调用工具或引用尚未冻结的源码作为标准。"
-                ),
+                    + "\n契约schema与规则要求如下："
+                    + contract_prompt(json_only=True)
+                    + "\n本阶段只输出裸JSON对象，不加代码围栏、不写规格正文。"
+                )),
                 authoritative_artifact_refresh=True,
                 phase_tool_names=(),
+                phase_json_response=True,
             )
             current.update(recovered)
             candidate = recovered[planner_id]
             try:
-                parsed = extract_contract(candidate.content)
+                if raw_base is not None:
+                    patch = strict_json_loads(candidate.content)
+                    updated = apply_contract_patch(raw_base, patch, patch_paths)
+                    edited = {edit["path"] for edit in patch["edits"]}
+                    if snapshot_paths:
+                        validate_contract_snapshot_patch(raw_base, updated, sorted(edited))
+                    invalid_checks = edited.intersection(contract_snapshot_patch_paths(updated))
+                    if invalid_checks:
+                        raise ImplementationContractError(
+                            "补丁快照字段无效：" + json.dumps(sorted(invalid_checks)) + "。" + snapshot_schema
+                        )
+                    try:
+                        guard_contract_patch(raw_base, updated)
+                        if active_group is not None:
+                            validate_group_invariants(group_baseline, updated, active_group)
+                    except ImplementationContractError as exc:
+                        # Preserve the original hash and scope on rejection.
+                        error_text = str(exc) + "；当前候选问题：" + json.dumps(
+                            summarize_contract_diagnostics(diagnose_contract_candidate(raw_base)), ensure_ascii=False)
+                        parsed = None
+                        self.contract_repair_history.append({"group_id": active_group["id"] if active_group else None,
+                            "outcome": "rejected", "error": str(exc), "candidate_sha256": contract_payload_hash(raw_base),
+                            "proposed_ledger": ledger_snapshot(initial_issues or [], diagnose_contract_candidate(updated), previous_issues),
+                            "ledger": ledger_snapshot(initial_issues or [], diagnose_contract_candidate(raw_base), previous_issues)})
+                        continue
+                    next_issues = diagnose_contract_candidate(updated)
+                    group_complete = active_group is None or not group_pending_issues(updated, active_group, next_issues)
+                    try:
+                        parsed = parse_freezable_contract(json.dumps(updated, ensure_ascii=False))
+                        error_text = ""
+                    except ImplementationContractError as exc:
+                        parsed = None
+                        error_text = str(exc)
+                    self.contract_repair_history.append({"group_id": active_group["id"] if active_group else None,
+                        "outcome": "complete" if parsed is not None else "candidate_staged",
+                        "error": error_text,
+                        "candidate_sha256": contract_payload_hash(updated),
+                        "pending_group_issues": group_pending_issues(updated, active_group, next_issues) if active_group else [],
+                        "ledger": ledger_snapshot(initial_issues or [], next_issues, previous_issues)})
+                    previous_issues = next_issues
+                    if group_complete:
+                        active_group = None
+                    patch_paths = []
+                else:
+                    parsed = parse_freezable_contract(candidate.content)
             except ImplementationContractError as exc:
+                parsed = None
                 error_text = str(exc)
+                self.contract_repair_history.append({"group_id": active_group["id"] if active_group else None,
+                    "outcome": "validation_failed", "error": error_text,
+                    "allowed_paths": list(patch_paths),
+                    "candidate_sha256": contract_payload_hash(raw_base) if raw_base is not None else None})
+            except (ValueError, TypeError) as exc:
+                parsed = None
+                error_text = "契约补丁JSON不可解析：" + str(exc)
+                self.contract_repair_history.append({"group_id": active_group["id"] if active_group else None,
+                    "outcome": "parse_failed", "error": error_text,
+                    "candidate_sha256": contract_payload_hash(raw_base) if raw_base is not None else None})
         if parsed is None:
             raise RuntimeError("Planner无法形成可冻结的统一实现契约：" + error_text)
 
-        caller_scope = (
-            f"{self.network.topology.topology_id}/planner/"
-            "alias=requirements_analysis/scheduler_contract_freeze"
-        )
-        binding = self.tool_registry.freeze_scheduler_json_artifact(
-            IMPLEMENTATION_CONTRACT_LOGICAL_ID,
-            canonical_contract_json(parsed, pretty=True) + "\n",
-            caller_scope=caller_scope,
-        )
-        self.implementation_contract = parsed
-        self.implementation_contract_binding = binding
+        frozen_text = self.implementation_contract_artifact_text(parsed)
+        self._freeze_implementation_contract(parsed, raw_base, frozen_text)
+        if planner_id in current:
+            current[planner_id] = replace(current[planner_id], content=(
+                "程序按Planner字段补丁合并并校验后的冻结契约（原始补丁保存在trace）：\n"
+                "```implementation_contract\n" + frozen_text + "```"
+            ))
         return current
+
+    async def _repair_staged_review_conflict(
+        self, task: str, current: dict[str, AgentOutput], planner_id: str, round_index: int,
+        raw: dict[str, Any], baseline: dict[str, Any], review_error: str,
+    ) -> dict[str, Any] | None:
+        # Only verified, structured Reviewer conflicts authorize a correction.
+        prefix = "契约一致性检查未通过：["
+        if not review_error.startswith(prefix):
+            return None
+        conflicts = strict_json_loads(review_error[len(prefix) - 1:])
+        conflict_ids = set(conflicts[0]["ids"])
+        allowed = [f"/behavior_rules/{index}/{field}"
+                   for index, rule in enumerate(raw["behavior_rules"]) if rule["id"] in conflict_ids
+                   for field in ("when", "then", "overrides")]
+        if not allowed:
+            return None
+        instruction = (
+            "仅修复独立审查确认的这一项冲突。保留未涉及规则、用例输入和文件检查。"
+            f"base_sha256={contract_payload_hash(raw)}；只允许路径={json.dumps(allowed)}。"
+            '只输出 {"base_sha256":"上述哈希","edits":[{"op":"set","path":"允许路径","value":修正值}]}。'
+            "\n已验证冲突：" + json.dumps(conflicts[0], ensure_ascii=False)
+            + "\n原候选：" + json.dumps(raw, ensure_ascii=False, separators=(",", ":"))
+        )
+        replies = await self._run_batch_with_phase(
+            (planner_id,), task, {planner_id: ()}, round_index, instruction,
+            authoritative_artifact_refresh=True, phase_tool_names=(), phase_json_response=True,
+        )
+        current.update(replies)
+        try:
+            updated = apply_contract_patch(raw, extract_contract_payload(replies[planner_id].content), allowed)
+            revised = self.preflight_implementation_contract(task, updated)
+            validate_contract_revision(baseline, revised, conflict_ids)
+        except ImplementationContractError as exc:
+            self.contract_repair_history.append({"phase": "review_patch", "outcome": "rejected", "error": str(exc), "allowed_paths": allowed})
+            return None
+        self.contract_repair_history.append({"phase": "review_patch", "outcome": "ready_for_review",
+                                            "candidate_sha256": contract_payload_hash(updated), "allowed_paths": allowed})
+        return updated
+
+    async def _review_contract_consistency(
+        self, task: str, contract: Mapping[str, Any],
+        outputs: Mapping[str, AgentOutput], *, round_index: int,
+        resolved_items: Sequence[Any] = (),
+        coverage_decisions: Sequence[str] = (),
+    ) -> str | None:
+        """Audit before freezing, using an existing review/testing role."""
+        reviewers = self.network.agents_by_role(Role.REVIEWER)
+        if not reviewers:
+            reviewers = self.network.agents_by_role(Role.TESTER)
+        if not reviewers:
+            return "契约一致性检查缺少既有Reviewer或Tester角色"
+        agent_id = reviewers[0].agent_id
+        coverage_facts = {
+            case["id"]: case.get("expected_facts", {})
+            for case in contract.get("acceptance_cases", ())
+            if set(case.get("decision_ids", ())).intersection(coverage_decisions)
+        }
+        instruction = (
+            "【冻结前契约一致性检查】只审查下面尚未冻结的候选，不运行源码或改写契约。"
+            "比较一般规则与例外、同输入退出码和写盘结果。conflicts只放确认冲突；"
+            "待明确或非冲突放observations，不阻断。不能把未声明的容忍行为自动判为矛盾。"
+            "只输出JSON：consistent为是否无确认冲突；conflicts和observations均为数组。"
+            '确认冲突格式：{"status":"confirmed","ids":["D1","AC1"],'
+            '"scenario":"同一输入及相同路径存在状态",'
+            '"dimension":"exit_code","outcomes":[{"id":"D1","expected":"退出0","value":0},'
+            '{"id":"AC1","expected":"退出2","value":2}],'
+            '"reason":"为何不能同时满足"}。引用完整列出推理涉及的所有decision/AC。'
+            'observations每项为{"status":"pending或non_conflict","reason":"说明"}。'
+            "理由若说明不构成冲突，必须移至observations，不能列入conflicts。"
+            "dimension只允许exit_code、output_exists、writes_input、field_value；前三者value分别"
+            "为整数、布尔、布尔，field_value须另给field_path及可序列化的精确value。"
+            "两条规则必须在同一维度要求不同value。重复约束、补充断言或允许范围不等于冲突；"
+            "不写输入与输入字节不变兼容，只读比对不算写入，也不要求实现执行额外读操作。"
+            "只输出最关键的确认冲突，observations最多3条；简短表达，避免长篇推理引号转义。"
+            "不要输出quotes，程序按有效ID附加原文；不要把缺少测试覆盖或解释重复当冲突。"
+            "结构化behavior_rules为行为事实来源，AC期望由rule_ids派生；decision只作解释。"
+            '若有comparison_obligations，必须输出comparison_results数组，逐项给出id、status和reason；'
+            'status为compatible、conflict或pending，reason说明同一输入上是否可同时满足，不能用有限夹具一致代替一般性论证。'
+            '表达式冲突必须给出conflict.fixture作为共同命中的具体输入，value为表达式在该输入的求值结果。'
+            '确有冲突时另列入conflicts；只要存在pending就不能冻结。没有该字段时无需comparison_results。'
+            + ("上一候选的未决事项：" + json.dumps(resolved_items, ensure_ascii=False)
+               + "。核对新规则是否实质解决这些事项，并另外输出布尔字段 resolved_items_confirmed，"
+                 "仅当所有事项已落实到规则及验收时填 true。\n"
+               if resolved_items else "")
+            + ("【补齐决策的覆盖审查】逐项审查 " + json.dumps(list(coverage_decisions), ensure_ascii=False)
+               + "，核对requirement的每个行为分支是否被实际规则与验收夹具覆盖。"
+                 "仅有规则引用、成功标记或无关字段取值不能放行。若要求区分缺失、显式null、"
+                 "类型不符和合法值，按条款规定的不同结果分别核对实际夹具。"
+                 '同时输出coverage_results数组，每个决策一项：{"decision_id":"D1","status":"covered",'
+                 '"reason":"说明每个分支如何覆盖","evidence":[{"rule_id":"R1","case_id":"AC1","fact_path":"output.config"}]}。'
+                 "证据逐行为列举，fact_path使用夹具的实际派生结果键；文件检查可改用从0开始的check_index。"
+                 '任一要求无证据填status="missing"并说明缺口。\n程序派生的夹具结果：'
+               + json.dumps(coverage_facts, ensure_ascii=False, separators=(",", ":")) + "\n"
+               if coverage_decisions else "")
+            + self.implementation_contract_artifact_text(contract)
+        )
+        last_error = ""
+        for attempt in range(2):
+            reviewed = await self._run_batch_with_phase(
+                (agent_id,), task,
+                {agent_id: ()}, round_index,
+                instruction + ("\n审查输出纠错：" + last_error if attempt else ""),
+                phase_tool_names=(),
+                phase_json_response=True,
+            )
+            output = reviewed[agent_id]
+            try:
+                self._validate_contract_review(output.content, contract, coverage_decisions=coverage_decisions)
+                if resolved_items:
+                    verdict = strict_json_loads(output.content)
+                    confirmed = verdict.get("resolved_items_confirmed")
+                    if type(confirmed) is not bool:
+                        raise ContractReviewOutputError("审查结果缺少布尔字段 resolved_items_confirmed")
+                    if not confirmed:
+                        raise ImplementationContractError("Reviewer 未确认原未决事项已解决")
+            except ContractReviewOutputError as exc:
+                last_error = str(exc)
+                continue
+            except ImplementationContractError as exc:
+                return "契约一致性检查未通过：" + str(exc)
+            return None
+        raise RuntimeError("契约审查输出两次不合格，未要求Planner改写契约：" + last_error)
+
+    @staticmethod
+    def _validate_contract_review(
+        content: str, contract: Mapping[str, Any], *, allow_conflicts: bool = False,
+        coverage_decisions: Sequence[str] = (),
+    ) -> None:
+        text = content.strip()
+        if text.startswith("```json") and text.endswith("```"):
+            text = text[7:-3].strip()
+        try:
+            verdict = strict_json_loads(text)
+        except (ValueError, TypeError) as exc:
+            raise ContractReviewOutputError("审查结果不是完整JSON对象") from exc
+        if not isinstance(verdict, dict) or not isinstance(verdict.get("conflicts"), list):
+            raise ContractReviewOutputError("审查结果缺少conflicts数组")
+        observations = verdict.get("observations", [])
+        if not isinstance(observations, list) or any(
+            not isinstance(item, dict) or item.get("status") not in ("pending", "non_conflict")
+            or not isinstance(item.get("reason"), str) or not item["reason"].strip()
+            for item in observations
+        ):
+            raise ContractReviewOutputError("observations只允许待明确或非冲突说明")
+        entries = {str(row["id"]): "\n".join(str(v) for v in row.values())
+                   for key in ("decisions", "acceptance_cases", "behavior_rules")
+                   for row in contract.get(key, ())}
+        conflicts = verdict["conflicts"]
+        if verdict.get("consistent") is not (not bool(conflicts)):
+            raise ContractReviewOutputError("审查判决与冲突列表不一致")
+        for conflict in conflicts:
+            if not isinstance(conflict, dict):
+                raise ContractReviewOutputError("冲突条目必须为对象")
+            ids = conflict.get("ids", [])
+            quotes = conflict.get("quotes")
+            if (quotes is None or contract.get("behavior_rules")) and isinstance(ids, list) and all(isinstance(i, str) and i in entries for i in ids):
+                quotes = [entries[i] for i in ids]
+                conflict["quotes"] = quotes
+            if (not isinstance(ids, list) or not isinstance(quotes, list)
+                    or len(ids) < 2 or len(ids) != len(quotes)
+                    or any(not isinstance(i, str) for i in ids) or len(set(ids)) < 2
+                    or not conflict.get("reason")):
+                raise ContractReviewOutputError("冲突缺少不同条目ID及对应引用")
+            reason = str(conflict["reason"])
+            if (conflict.get("status") != "confirmed" or re.search(
+                r"不构成冲突|不作为冲突|本项.*(?:误报|不成立)|non.conflict|false positive", reason, re.I
+            )):
+                raise ContractReviewOutputError("conflicts混入非冲突或未确认条目，请移至observations")
+            if set(re.findall(r"(?<![A-Za-z0-9_])(?:D|AC|R)\d+(?![A-Za-z0-9_])", reason)) - set(ids):
+                raise ContractReviewOutputError("冲突推理引用的ID缺少对应原文证据")
+            outcomes = conflict.get("outcomes")
+            if (not isinstance(conflict.get("scenario"), str) or not conflict["scenario"].strip()
+                or not isinstance(outcomes, list) or len(outcomes) < 2
+                or any(not isinstance(o, dict) or o.get("id") not in ids
+                       or not isinstance(o.get("expected"), str) or not o["expected"].strip() for o in outcomes)
+                or len({o["id"] for o in outcomes}) < 2
+                or len({o["expected"] for o in outcomes}) < 2):
+                raise ContractReviewOutputError("确认冲突必须说明同一场景和不同条目的互斥预期")
+            dimension = conflict.get("dimension")
+            if dimension not in ("exit_code", "output_exists", "writes_input", "field_value"):
+                raise ContractReviewOutputError("冲突缺少受支持的同一结果维度")
+            values = [o.get("value") for o in outcomes]
+            if (any("value" not in o for o in outcomes)
+                or (dimension == "exit_code" and any(type(v) is not int for v in values))
+                or (dimension in ("output_exists", "writes_input") and any(type(v) is not bool for v in values))
+                or (dimension == "field_value" and not isinstance(conflict.get("field_path"), str))
+                or len({json.dumps(v, ensure_ascii=False, sort_keys=True) for v in values}) < 2):
+                raise ContractReviewOutputError("同一维度未给出类型正确且不同的结果value；兼容断言不能阻断")
+            rules_by_id = {r["id"]: r for r in contract.get("behavior_rules", ())}
+            fact_path = conflict.get("field_path") if dimension == "field_value" else dimension
+            for outcome in outcomes:
+                if outcome["id"] in rules_by_id:
+                    facts = rules_by_id[outcome["id"]]["then"]
+                    if isinstance(conflict.get("fixture"), dict):
+                        from contract_facts import lookup, matches
+                        try:
+                            if not all(matches(lookup(conflict["fixture"], path), pred)
+                                       for path, pred in rules_by_id[outcome["id"]]["when"].items()):
+                                raise ValueError("场景未共同命中")
+                        except (ValueError, TypeError) as exc:
+                            raise ContractReviewOutputError("冲突fixture未共同命中全部引用规则") from exc
+                    actual = facts.get(fact_path)
+                    if isinstance(actual, dict) and "$op" in actual:
+                        from contract_facts import evaluate, lookup, matches
+                        fixture = conflict.get("fixture")
+                        try:
+                            if not isinstance(fixture, dict) or not all(
+                                matches(lookup(fixture, path), pred) for path, pred in rules_by_id[outcome["id"]]["when"].items()):
+                                raise ValueError("共同夹具未命中规则")
+                            actual = evaluate(actual, fixture)
+                        except (ValueError, TypeError, OverflowError) as exc:
+                            raise ContractReviewOutputError("表达式冲突必须绑定可求值的共同fixture") from exc
+                    if (fact_path not in facts or json.dumps(actual, sort_keys=True) !=
+                            json.dumps(outcome["value"], sort_keys=True)):
+                        raise ContractReviewOutputError("审查结果value未绑定所引用行为规则的真实结果")
+            for item_id, quote in zip(ids, quotes):
+                if item_id not in entries or not isinstance(quote, str) or not quote or quote not in entries[item_id]:
+                    raise ContractReviewOutputError("冲突引用无法绑定候选契约原文")
+        obligations = contract.get("comparison_obligations", [])
+        if obligations:
+            comparisons = verdict.get("comparison_results")
+            if (not isinstance(comparisons, list) or len(comparisons) != len(obligations)
+                or any(not isinstance(row, dict) or not isinstance(row.get("id"), str) for row in comparisons)
+                or {row["id"] for row in comparisons} != {row["id"] for row in obligations}):
+                raise ContractReviewOutputError("comparison_results必须逐项覆盖所有未决表达式比较")
+            for row in comparisons:
+                if row.get("status") not in ("compatible", "conflict", "pending") or not isinstance(row.get("reason"), str) or not row["reason"].strip():
+                    raise ContractReviewOutputError("未决表达式比较缺少明确判断及理由，不能冻结")
+                obligation = next(o for o in obligations if o["id"] == row["id"])
+                if row["status"] == "pending":
+                    raise ImplementationContractError("表达式比较尚未解决：" + json.dumps({
+                        "ids": obligation["rule_ids"], "path": obligation["path"], "reason": row["reason"]}, ensure_ascii=False))
+                linked = any(set(obligation["rule_ids"]) <= set(c["ids"]) and
+                    c.get("field_path", c.get("dimension")) == obligation["path"] for c in conflicts)
+                if linked != (row["status"] == "conflict"):
+                    raise ContractReviewOutputError("表达式比较判断与已验证冲突不一致")
+        if conflicts and not allow_conflicts:
+            raise ImplementationContractError(json.dumps(conflicts, ensure_ascii=False))
+        if coverage_decisions:
+            AgentNetworkRunner._validate_repaired_decision_review(
+                verdict.get("coverage_results"), contract, set(coverage_decisions),
+            )
+
+    @staticmethod
+    def _validate_repaired_decision_review(results, contract, required_decisions):
+        if (not isinstance(results, list) or len(results) != len(required_decisions)
+                or any(not isinstance(row, dict) or not isinstance(row.get("decision_id"), str) for row in results)
+                or {row["decision_id"] for row in results} != required_decisions):
+            raise ContractReviewOutputError("coverage_results必须逐项核对本轮补齐的决策")
+        rules = {row["id"]: row for row in contract["behavior_rules"]}
+        cases = {row["id"]: row for row in contract["acceptance_cases"]}
+        for row in results:
+            decision_id, status, reason = row["decision_id"], row.get("status"), row.get("reason")
+            if status not in ("covered", "missing") or not isinstance(reason, str) or not reason.strip():
+                raise ContractReviewOutputError("决策覆盖审查缺少有效结论或理由")
+            if status == "missing":
+                raise ImplementationContractError(f"Reviewer确认{decision_id}缺少实质覆盖：{reason}")
+            evidence = row.get("evidence")
+            if not isinstance(evidence, list) or not evidence:
+                raise ContractReviewOutputError(f"{decision_id}覆盖确认缺少规则及夹具证据")
+            for item in evidence:
+                if (not isinstance(item, dict) or not isinstance(item.get("rule_id"), str)
+                        or not isinstance(item.get("case_id"), str)):
+                    raise ContractReviewOutputError("覆盖证据必须引用规则ID和夹具ID")
+                rule_id, case_id = item["rule_id"], item["case_id"]
+                case = cases.get(case_id, {})
+                if (decision_id not in rules.get(rule_id, {}).get("decision_ids", [])
+                        or rule_id not in case.get("rule_ids", []) or not isinstance(case.get("fixture"), dict)):
+                    raise ContractReviewOutputError(f"{decision_id}的证据未绑定实际规则和夹具：{rule_id}/{case_id}")
+                if "check_index" in item and "fact_path" not in item:
+                    index = item["check_index"]
+                    if type(index) is int and 0 <= index < len(case.get("checks", [])):
+                        continue
+                elif "fact_path" in item and "check_index" not in item:
+                    fact_path = item["fact_path"]
+                    if isinstance(fact_path, str) and fact_path in case.get("expected_facts", {}):
+                        assignments = effective_assignments(contract["behavior_rules"], case["fixture"])
+                        if any(rid == rule_id for rid, _ in assignments.get(fact_path, [])):
+                            continue
+                raise ContractReviewOutputError(f"{decision_id}的证据未绑定夹具中的有效结果或文件检查：{case_id}")
 
     async def _run_dag(self, task: str) -> dict[str, AgentOutput]:
         """按拓扑依赖分层执行，处于同一层的节点并发调用。"""
@@ -1664,6 +2802,10 @@ class AgentNetworkRunner:
         """每轮读取上一轮相邻节点结果，避免同一轮内顺序偏差。"""
 
         previous: dict[str, AgentOutput] = {}
+        plan_before_build = (
+            self.implementation_contract_required and self.tool_registry is not None
+            and self.implementation_contract is None
+        )
         agent_ids = tuple(self.network.agents)        # 固定 Agent 顺序，保证每轮批处理结构一致。
         for round_index in range(1, max_rounds + 1):
             upstream = {
@@ -1674,12 +2816,20 @@ class AgentNetworkRunner:
                 )
                 for agent_id in agent_ids
             }
-            previous = await self._run_batch(         # 同一轮所有节点并发执行，只读取稳定的上一轮快照。
-                agent_ids,
-                task,
-                upstream,
-                round_index,
-            )
+            if plan_before_build and round_index == 1:
+                previous = await self._run_batch_with_phase(
+                    agent_ids, task, upstream, round_index,
+                    ("首轮只做需求讨论与验收设计。Planner只提交规则草案；"
+                     if self.staged_contract_generation else "首轮只做需求讨论与验收设计。Planner提交可预检的候选契约；")
+                    + "其余角色记录接口、"
+                    "测试和审查要点。多个异常能同时命中且写入同一结果字段时，明确各自单独出现与共同出现"
+                    "时的唯一结果，并提供对应夹具。聚合或优先级依据原题确定，交由Reviewer复核。"
+                    "正式写入和执行必须等待契约冻结，本轮不得声称已实现或已实测。",
+                    phase_tool_names=("list_task_assets", "list_files", "read_file", "search_files", "inspect_artifacts"),
+                )
+                previous = await self._ensure_implementation_contract(task, previous, round_index=round_index)
+            else:
+                previous = await self._run_batch(agent_ids, task, upstream, round_index)
         previous = await self._ensure_implementation_contract(
             task,
             previous,
@@ -1814,7 +2964,14 @@ class AgentNetworkRunner:
 
         # Evidence is deliberately separated from writing.  It must exercise
         # the current registered version and contain a result oracle.
+        replayed_diagnostic = bool(getattr(self, "_diagnostic_replay", None)) and bool(
+            self._current_code_artifact_versions()
+        )
+        if replayed_diagnostic:
+            current.update(await self._execute_diagnostic_replay(round_index))
         for attempt in range(1, 3):
+            if replayed_diagnostic:
+                break
             retry_ids = tuple(
                 agent_id
                 for agent_id, output in current.items()
@@ -1865,6 +3022,7 @@ class AgentNetworkRunner:
             and contract_acceptance_missing_ids
             and contract_tester_ids
             and self._current_code_artifact_versions()
+            and not replayed_diagnostic
         ):
             # Each AC gets an independent model call and tool budget.  A bad
             # assertion or a genuine failure in one case cannot starve later
@@ -1919,10 +3077,22 @@ class AgentNetworkRunner:
                 {agent_id: all_context(agent_id) for agent_id in final_review_ids},
                 round_index,
                 (
-                    "这是非Manager收口的最终只读复审。先inspect_artifacts确认当前全部源码哈希，"
+                    self._current_contract_review_evidence()
+                    + (self._diagnostic_json_review_instruction() if replayed_diagnostic else "")
+                    + "这是非Manager收口的最终只读复审。先inspect_artifacts确认当前全部源码哈希，"
                     "再用read_file核对实现与冻结契约；同时依据程序注入的Tester逐AC当前哈希"
                     "执行账本逐项放行。不得运行或修改源码。缺项或真实缺陷必须BLOCKED；全部"
                     "满足时明确放行并列出契约SHA-256、AC ID和源码SHA-256。"
+                    + (
+                        "\n末尾必须提供一个标注 json 的围栏作为权威结论。"
+                        '填写 {"scope":"review_result","agent":"当前Reviewer的Agent ID",'
+                        '"alias":"code_review","source_path":"当前正式主源码路径",'
+                        '"source_sha256":"当前主源码SHA-256","implementation_contract_sha256":"当前冻结契约SHA-256",'
+                        '"ac_verdict":{"每个冻结AC ID":"PASS或BLOCKED"},'
+                        '"blocking":[],"verdict":"PASS或BLOCKED"}。逐项写全实际AC ID。'
+                        "仅在无阻断且全部用例放行时填写 PASS 和空 blocking，否则填写 BLOCKED 并列出证据。"
+                        if replayed_diagnostic else ""
+                    )
                 ),
                 authoritative_artifact_refresh=True,
                 phase_tool_names=("inspect_artifacts", "read_file"),
@@ -1969,7 +3139,13 @@ class AgentNetworkRunner:
                     f"这是第{attempt}次结构化报告正式收口。仍缺少的 owner/logical_id 为："
                     f"{json.dumps(missing_reports, ensure_ascii=False, sort_keys=True)}。"
                     f"上一报告的权威冲突项为：{json.dumps(closure_issues, ensure_ascii=False)}。"
-                    "先 inspect_artifacts，依据当前有效绑定和已发生的执行记录生成可解析 JSON；"
+                    + (
+                        "首个工具调用直接将正式报告写到 deliverables/machine_readable_report.json，"
+                        "logical_id=machine_readable_report，finalize=true。"
+                        "顶层写入当前 implementation_contract_sha256。不要清点目录、运行自测或写辅助文件；"
+                        if replayed_diagnostic else "先 inspect_artifacts，"
+                    )
+                    + "依据当前有效绑定和已发生的执行记录生成可解析 JSON；"
                     "不得臆造测试结果。将报告写入正式 .json 路径并用准确 logical_id 登记。"
                     + (
                         "下方程序权威收口快照是最终状态的唯一来源，必须逐字段复制为顶层"
@@ -1981,7 +3157,10 @@ class AgentNetworkRunner:
                     )
                 ),
                 authoritative_artifact_refresh=True,
-                phase_tool_names=("inspect_artifacts", "write_text_file", "register_artifact"),
+                phase_tool_names=(
+                    ("write_text_file", "register_artifact") if replayed_diagnostic
+                    else ("inspect_artifacts", "write_text_file", "register_artifact")
+                ),
                 phase_max_tool_rounds=4,
                 phase_require_owned_formal_writes=True,
             )
@@ -2230,7 +3409,11 @@ class AgentNetworkRunner:
                         (
                             "这是公共契约与集成入口正式实现阶段。程序已注入 primary_source "
                             "的 depends_on 组件路径、哈希和 public_contract，无需再次清点或读取组件。"
-                            "第一次工具调用必须直接创建并登记可导入、可调用的 primary_source；实现必须"
+                            + (
+                                "若已有有效绑定，直接复用只读主入口；否则先登记。"
+                                "本阶段只可创建或更新其余已声明制品。"
+                                if getattr(self.tool_registry, "diagnostic_source", None)
+                                else "第一次工具调用必须直接创建并登记可导入、可调用的 primary_source；实现必须"
                             "紧凑，优先复用上游已经确认可用的依赖，不要为可选回退重写大型解析器。若需分块，"
                             "必须为最后一次finalize=true预留至少一个工具轮次；宁可缩小非必需功能，也不能"
                             "留下只有辅助函数而没有main/模块守卫的半成品。主入口成功绑定后才创建"
@@ -2239,7 +3422,8 @@ class AgentNetworkRunner:
                             "scratch、tmp 等辅助脚本。只创建或修改"
                             "自己拥有的主入口、公共结构和夹具，并显式登记。主入口必须实际加载并调用全部"
                             "依赖组件，统一输入输出和异常隔离；遵守 size_budget_chars，不得复制、内联或"
-                            "重写专业组件，也不得生成额外测试脚本。"
+                                "重写专业组件，也不得生成额外测试脚本。"
+                            )
                         ),
                         authoritative_artifact_refresh=True,
                         phase_tool_names=(
@@ -2343,6 +3527,7 @@ class AgentNetworkRunner:
                             "判据。必须检查返回状态、可解析JSON、全部依赖组件确实产生结果及至少一个题目核心"
                             "行为；验证代码不超过3000字符，priority 合法范围为1-5（1最高）；"
                             "不得测试未登记候选源码，所有源码哈希在调用前后必须相同。"
+                            + self._contract_developer_preflight_instruction()
                         ),
                         authoritative_artifact_refresh=True,
                         phase_tool_names=("inspect_artifacts", "run_python"),
@@ -2414,14 +3599,14 @@ class AgentNetworkRunner:
                         "logical_deliverables", []
                     )
                 )
-                if modular_preparation:
+                if modular_preparation or (self.implementation_contract_required and self.implementation_contract is None):
                     worker_results = await self._run_batch_with_phase(
                         worker_ids,
                         task,
                         worker_upstream,
                         round_index,
                         (
-                            "这是模块化交付的准备轮，只提交本角色的紧凑接口约束、风险和验收条件。"
+                            "这是正式实现前的准备轮，只提交本角色的紧凑接口约束、风险和验收条件。"
                             "不得调用工具、写文件、创建候选实现或运行探针；程序会在最终工作轮按 owner "
                             "依次开放组件写入、集成和验证工具。"
                         ),
@@ -2498,6 +3683,7 @@ class AgentNetworkRunner:
                         agent_id
                         for agent_id in retry_ids
                         if self._owned_source_logical_ids(agent_id)
+                        and not getattr(self.tool_registry, "diagnostic_source", None)
                         and (
                             self.network.agents[agent_id].spec.role is not Role.TESTER
                             or self._agent_owns_component_source(agent_id)
@@ -2889,7 +4075,9 @@ class AgentNetworkRunner:
         ):
             contract_acceptance_completion_performed = True
             acceptance_phase_count = 0
-            for case_id in contract_acceptance_missing_ids:
+            for case_id in self._contract_case_execution_order(
+                contract_acceptance_missing_ids
+            ):
                 for case_attempt in range(1, 3):
                     acceptance_phase_count += 1
                     completion_context = tuple(
@@ -2927,7 +4115,50 @@ class AgentNetworkRunner:
                     )
                     if case_id not in still_missing:
                         break
+                # Give Tester both correction attempts before routing a
+                # current-hash execution failure to the source owner.  This
+                # avoids treating a first-attempt oracle mistake as a product
+                # defect.  Gate-rejected scripts have no failure-ledger entry.
+                if (
+                    case_id in still_missing
+                    and not getattr(self.tool_registry, "diagnostic_source", None)
+                    and self._implementation_contract_failure_ledger((case_id,))
+                ):
+                    break
             closure_round_offset += acceptance_phase_count
+
+        if getattr(self.tool_registry, "diagnostic_source", None):
+            _, _, verified_cases = self._implementation_contract_acceptance_status()
+            owner_ids = tuple(
+                agent_id for agent_id in self._logical_deliverable_owner_ids("primary_source", kind="source_code")
+                if not self._agent_has_execution_evidence(agent_id, self._bound_source_paths(("primary_source",)))
+            )
+            if owner_ids and verified_cases:
+                example = next(
+                    (row for row in verified_cases if self._implementation_contract_case_spec(
+                        row["acceptance_case_id"]
+                    )["acceptance_case"].get("expected_facts", {}).get("exit_code") == 0),
+                    verified_cases[0],
+                )
+                call = self.trace[example["trace_index"]].tool_calls[example["tool_call_index"]]
+                code = str(call["arguments"].get("code", ""))
+                closure_round_offset += 1
+                owner_proof = await self._run_batch_with_phase(
+                    owner_ids, task, {agent_id: () for agent_id in owner_ids},
+                    max_rounds + closure_round_offset,
+                    (
+                        "这是只读候选的最后一次 owner 独立执行。下方是当前哈希已成功的验收调用，"
+                        "按同一入口和参数在自己的 run_python 工具中重新执行，核对返回值和业务结果。"
+                        "owner 的执行须保留自己的自动失败判据，例如核对真实 CLI 返回码和 stdout 字段。"
+                        "可换隔离夹具目录，但不得改动预期或源码。Tester 的记录不能代替你的执行。\n"
+                        + code
+                    ),
+                    authoritative_artifact_refresh=True,
+                    phase_tool_names=("run_python",),
+                    phase_max_tool_rounds=2,
+                    phase_require_behavioral_run=True,
+                )
+                worker_results.update(owner_proof)
 
         # Developer recovery and checkpoint restoration can both change the
         # authoritative source after the ordinary Reviewer round.  A review of
@@ -2966,10 +4197,12 @@ class AgentNetworkRunner:
                 },
                 max_rounds + closure_round_offset + 1,
                 (
-                    "这是源码冻结后的最终只读代码审查。此前任何旧哈希审查均已失效。"
+                    self._current_contract_review_evidence()
+                    + "这是源码冻结后的最终只读代码审查。此前任何旧哈希审查均已失效。"
                     "必须先用 inspect_artifacts 核对下面列出的全部当前源码路径和SHA-256，"
                     "再用 read_file 阅读足以判断公开契约、关键逻辑和已知缺陷的当前源码。"
                     "不得写文件、不得修改源码、不得代替Tester运行测试，也不得仅复述上游结论。"
+                    "逐项对照原题和冻结契约要求的实际交付内容，区分已交付内容、仅有引用的文件和未要求独立落盘的说明。"
                     "最终明确给出放行或BLOCKED结论；发现真实阻断缺陷时必须如实BLOCKED，"
                     "没有阻断缺陷时必须明确放行并列出实际审查的当前哈希。"
                     f"\n本次唯一有效源码版本：{json.dumps(final_review_versions, ensure_ascii=False, sort_keys=True)}"
@@ -2982,11 +4215,10 @@ class AgentNetworkRunner:
 
             # A truthful final review may discover a defect that no earlier
             # phase could see on the ultimately frozen bytes.  Do not leave
-            # that review as an unactionable last step: allow exactly one
-            # bounded remediation cycle using the already-bound Developer,
-            # Tester and Reviewer.  This preserves the T4 graph and roles while
-            # turning review -> repair -> retest -> rereview into a real
-            # closure rather than repeatedly generating a known-blocked report.
+            # that review as an unactionable last step.  The first bounded
+            # remediation cycle runs here; if its new-hash full retest exposes
+            # further product failures, one additional cycle is allowed below.
+            # The existing Developer, Tester and Reviewer remain unchanged.
             _, acceptance_missing, _ = (
                 self._implementation_contract_acceptance_status()
             )
@@ -2998,8 +4230,13 @@ class AgentNetworkRunner:
                 "primary_source",
                 kind="source_code",
             )
-            if review_blocked and remediation_ids:
+            if review_blocked and remediation_ids and not getattr(self.tool_registry, "diagnostic_source", None):
                 versions_before_remediation = dict(final_review_versions)
+                failure_ledger = self._implementation_contract_failure_ledger(
+                    acceptance_missing
+                )
+                self._remember_contract_regressions(failure_ledger)
+                repair_matrix = self._contract_repair_matrix(acceptance_missing)
                 remediation_context = tuple(
                     [*manager_results.values(), *worker_results.values()]
                 )
@@ -3016,11 +4253,15 @@ class AgentNetworkRunner:
                     },
                     max_rounds + closure_round_offset + 2,
                     (
-                        "冻结哈希终审或确定性Tester逐AC账本已经阻断交付。这是唯一一次最终修复的"
-                        "定向读取阶段。先用inspect_artifacts确认终审哈希，再只读取终审编号指向的"
+                        "冻结哈希终审或确定性Tester逐AC账本已经阻断交付。这是最多两轮最终修复中的"
+                        "第1轮定向读取阶段。"
+                        "先用inspect_artifacts确认终审哈希，再只读取终审编号指向的"
                         "当前源码区段；read_file返回的total_lines/eof是确定性文件边界，eof=true表示"
                         "文件确实结束，不得创建探针文件重复确认。不得遍历无关文件、不得写文件。"
                         f"当前账本仍缺失或失败的AC：{json.dumps(list(acceptance_missing), ensure_ascii=False)}。"
+                        "程序按当前源码哈希汇总的真实执行失败如下；没有列入的AC表示未形成可绑定的"
+                        "真实执行，不能据此猜测源码缺陷："
+                        f"{json.dumps(failure_ledger, ensure_ascii=False, sort_keys=True)}。"
                         "下一阶段将单独开放修改工具。"
                     ),
                     authoritative_artifact_refresh=True,
@@ -3044,8 +4285,9 @@ class AgentNetworkRunner:
                     },
                     max_rounds + closure_round_offset + 3,
                     (
-                        "这是冻结哈希终审后的唯一修复阶段。只修复Reviewer最终报告中有源码证据的"
-                        "BLOCKED项，并保持当前公开接口、已有正确行为和固定正式路径。可以先用"
+                        "这是冻结哈希终审后最多两轮修复中的第1轮。只修复Reviewer最终报告或程序"
+                        "失败账本中有当前源码证据的BLOCKED项，并保持当前公开接口、已有正确行为和"
+                        "固定正式路径。应集中修复所有具有共同根因的失败AC，而不是只修第一个。可以先用"
                         "inspect_artifacts确认当前绑定，并用read_file只读取Reviewer编号明确指向的"
                         "当前源码区段，以取得逐字精确且唯一的替换锚点；不得用猜测字符串或空替换"
                         "探测源码。取得精确上下文后优先使用"
@@ -3054,8 +4296,15 @@ class AgentNetworkRunner:
                         "同一path和logical_id，mode保持auto，未完成块finalize=false，最后一块"
                         "finalize=true；工具会隔离暂存并在完整校验后原子替换已绑定版本。不得改写题意、"
                         "测试标准或其他角色产物，不得创建源码副本、读取探针或借用机器报告路径。"
-                        "完成后核对同一logical_id的新绑定；本阶段不运行测试。Reviewer列出多个"
-                        "阻断项时先修复所有优先级1-2且能由当前源码定位的项目，不要只修第一项。"
+                        "逐项核对失败AC的given/then及实际结果，不得把不同失败未经验证归为同一根因。"
+                        + self._contract_repair_diagnosis_instruction()
+                        +
+                        "全部冻结AC回归矩阵如下；先前通过的用例也要维护完整要求，避免局部修复回退："
+                        f"{json.dumps(repair_matrix, ensure_ascii=False, sort_keys=True)}。"
+                        "完成后核对同一logical_id的新绑定；本阶段仅用于定向读取和写入，"
+                        "源码写入后的独立验证阶段会开放run_python，不要在写入前消耗预算"
+                        "复现旧哈希问题。Reviewer列出多个阻断项时先修复所有"
+                        "优先级1-2且能由当前源码定位的项目，不要只修第一项。"
                     ),
                     authoritative_artifact_refresh=True,
                     phase_tool_names=(
@@ -3065,7 +4314,7 @@ class AgentNetworkRunner:
                         "write_text_file",
                         "register_artifact",
                     ),
-                    phase_max_tool_rounds=10,
+                    phase_max_tool_rounds=16,
                     phase_require_owned_formal_writes=True,
                     phase_primary_source_first=True,
                 )
@@ -3097,6 +4346,10 @@ class AgentNetworkRunner:
                             "不得使用--help、源码文本搜索或仅打印结果代替行为验证，不得再修改源码。"
                             "每次run_python只验证一个最小业务场景，代码必须少于3000字符；需要验证"
                             "多个场景时分成多次独立调用，不得把整套测试塞进一次调用。"
+                            "优先检查本轮修复所针对的缺失AC，不能只验证一个无关的最小成功路径；"
+                            "given未说‘仅含’时应补齐其他必填前提。待检查AC="
+                            f"{json.dumps(list(acceptance_missing), ensure_ascii=False)}。"
+                            + self._contract_regression_instruction(acceptance_missing)
                         ),
                         authoritative_artifact_refresh=True,
                         phase_tool_names=("inspect_artifacts", "run_python"),
@@ -3129,6 +4382,7 @@ class AgentNetworkRunner:
                     retest_case_ids = self._contract_retest_case_ids_after_remediation(
                         ledger_missing_ids,
                         source_was_revised=source_was_revised,
+                        priority_ids=acceptance_missing,
                     )
                     retest_phase_count = 0
                     for case_id in retest_case_ids:
@@ -3200,7 +4454,8 @@ class AgentNetworkRunner:
                     },
                     max_rounds + closure_round_offset + 5 + retest_phase_count,
                     (
-                        "这是唯一一次终审修复闭环后的只读复审。必须先inspect_artifacts确认下面"
+                        self._current_contract_review_evidence()
+                        + "这是第1轮终审修复闭环后的只读复审。必须先inspect_artifacts确认下面"
                         "最终权威哈希，再用read_file核对原BLOCKED项及其相邻逻辑；同时核对Developer"
                         "与Tester是否真的在同一哈希上留下行为证据。不得修改或运行源码。逐项给出"
                         "原阻断编号的closed/open状态，并明确最终放行或BLOCKED；不能因发生过修复就"
@@ -3216,6 +4471,26 @@ class AgentNetworkRunner:
                 source_changed_during_final_remediation = self._versions_changed(
                     versions_before_remediation,
                     rereview_versions,
+                )
+                additional_rounds, additional_source_changed = (
+                    await self._run_additional_manager_contract_remediation(
+                        task=task,
+                        manager_results=manager_results,
+                        worker_results=worker_results,
+                        final_review_ids=final_review_ids,
+                        remediation_ids=remediation_ids,
+                        latest_reviews=rereviews,
+                        round_start=(
+                            max_rounds
+                            + closure_round_offset
+                            + final_review_round_offset
+                        ),
+                    )
+                )
+                final_review_round_offset += additional_rounds
+                source_changed_during_final_remediation = (
+                    source_changed_during_final_remediation
+                    or additional_source_changed
                 )
 
         preclosure_missing_ids = self._missing_preclosure_registration_ids()
@@ -3363,6 +4638,8 @@ class AgentNetworkRunner:
                     "置信度、修复建议和1-5优先级。报告应记录相关真实产物、哈希、执行状态和交接关系。"
                     "第一次 write_text_file 就携带 "
                     "logical_id=machine_readable_report；不得读取源码或用 Markdown 代码块代替正式JSON。"
+                    "没有题目指定路径或现有正式绑定时，使用 deliverables/machine_readable_report.json。"
+                    "若本角色曾在错误路径暂存这份未登记报告，用 mode=overwrite 提交正确路径的完整JSON。"
                     "报告写入前看到的旧 machine_readable_report 绑定不代表本次新报告的最终绑定；"
                     "不得把旧绑定的契约哈希字段为空作为本次报告阻断项。程序会在写入完成后按新"
                     "文件重新提取并校验契约哈希。"
@@ -3454,6 +4731,101 @@ class AgentNetworkRunner:
                 if target.attr.casefold() in blocked_by_module.get(module, set()):
                     return True
         return False
+
+    @staticmethod
+    def _python_code_references_artifact(
+        code: str, artifact_paths: Sequence[str]
+    ) -> bool:
+        """Cheap preflight identity check; runtime tracing proves the call."""
+
+        try:
+            tree = ast.parse(code)
+        except SyntaxError:
+            return False
+        observed = {
+            node.value.replace("\\", "/").casefold()
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        }
+        observed.update(
+            alias.name.casefold()
+            for node in ast.walk(tree) if isinstance(node, ast.Import)
+            for alias in node.names
+        )
+        observed.update(
+            str(node.module).casefold()
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and node.module
+        )
+        return all(
+            any(
+                identifier in value
+                for value in observed
+                for identifier in (
+                    str(path).replace("\\", "/").casefold(),
+                    Path(path).name.casefold(),
+                    Path(path).stem.casefold(),
+                )
+            )
+            for path in artifact_paths
+        )
+
+    @staticmethod
+    def _python_code_has_failure_oracle(code: str) -> bool:
+        """Allow natural assertion styles; actual source calls are checked later."""
+
+        try:
+            tree = ast.parse(code)
+        except SyntaxError:
+            return False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assert) and any(
+                isinstance(child, (ast.Name, ast.Call, ast.Attribute, ast.Subscript))
+                for child in ast.walk(node.test)
+            ):
+                return True
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                    and node.func.attr.startswith("assert"):
+                return True
+            if isinstance(node, ast.If) and any(
+                isinstance(child, (ast.Name, ast.Call, ast.Attribute, ast.Subscript))
+                for child in ast.walk(node.test)
+            ) and any(isinstance(child, ast.Raise) for stmt in node.body for child in ast.walk(stmt)):
+                return True
+        return False
+
+    @staticmethod
+    def _business_paths_for_call(
+        call: Mapping[str, Any], artifact_paths: Sequence[str], *, use_observations: bool = False
+    ) -> tuple[str, ...]:
+        """Prefer actual instrumented entrypoint calls over AST predictions."""
+
+        arguments = call.get("arguments")
+        code = str(arguments.get("code") or "") if isinstance(arguments, Mapping) else ""
+        runtime_calls = call.get("runtime_entrypoint_calls")
+        if runtime_calls is not None:
+            if not use_observations and not AgentNetworkRunner._python_code_has_failure_oracle(code):
+                return ()
+            observed = {
+                str(item.get("path") or "").replace("\\", "/")
+                for item in runtime_calls if isinstance(item, Mapping)
+            }
+            if not artifact_paths:
+                return ("",) if observed else ()
+            return tuple(
+                path for path in artifact_paths
+                if path.replace("\\", "/") in observed
+            )
+        # Old stored trajectories predate runtime tracing. They remain readable
+        # but cannot be mixed with the new policy fingerprint in an experiment.
+        if not artifact_paths:
+            return ("",) if AgentNetworkRunner._python_code_exercises_business_behavior(
+                code, ()
+            ) else ()
+        return tuple(
+            path for path in artifact_paths
+            if AgentNetworkRunner._python_code_exercises_business_behavior(code, (path,))
+        )
 
     @staticmethod
     def _python_code_exercises_artifact(
@@ -3852,6 +5224,47 @@ class AgentNetworkRunner:
                 for child in ast.walk(target_call)
             ):
                 return True
+
+        # Multi-scenario acceptance scripts often collect return codes in a
+        # dict, pass comparisons to a small failure collector, then raise once
+        # after all scenarios have run.  Keep the same result-to-failure link
+        # without requiring every comparison to be a literal assert.
+        collectors: dict[str, set[str]] = {}
+        for definition in (
+            node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        ):
+            parameters = {arg.arg for arg in definition.args.args}
+            accumulators: set[str] = set()
+            for branch in (node for node in ast.walk(definition) if isinstance(node, ast.If)):
+                if not parameters.intersection(
+                    child.id for child in ast.walk(branch.test) if isinstance(child, ast.Name)
+                ):
+                    continue
+                for statement in branch.body:
+                    for child in ast.walk(statement):
+                        if (
+                            isinstance(child, ast.Call)
+                            and isinstance(child.func, ast.Attribute)
+                            and child.func.attr in {"append", "add"}
+                            and isinstance(child.func.value, ast.Name)
+                        ):
+                            accumulators.add(child.func.value.id)
+            if accumulators:
+                collectors[definition.name] = accumulators
+        linked_accumulators: set[str] = set()
+        for call in (node for node in ast.walk(tree) if isinstance(node, ast.Call)):
+            if call_name(call) not in collectors:
+                continue
+            if result_names.intersection(
+                child.id for arg in call.args for child in ast.walk(arg)
+                if isinstance(child, ast.Name)
+            ):
+                linked_accumulators.update(collectors[call_name(call)])
+        for branch in (node for node in ast.walk(tree) if isinstance(node, ast.If)):
+            if linked_accumulators.intersection(
+                child.id for child in ast.walk(branch.test) if isinstance(child, ast.Name)
+            ) and branch_fails(branch.body):
+                return True
         return False
 
     # Backwards-compatible alias for older offline consumers.  New policy and
@@ -3902,11 +5315,10 @@ class AgentNetworkRunner:
                 return True
             if tool_name != "run_python":
                 continue
-            code = str(arguments.get("code") or "") if isinstance(arguments, Mapping) else ""
-            if not AgentNetworkRunner._python_code_exercises_business_behavior(
-                code,
-                normalized_paths,
-            ):
+            exercised_paths = AgentNetworkRunner._business_paths_for_call(
+                call, normalized_paths
+            )
+            if not exercised_paths:
                 continue
             if current_artifact_versions is not None:
                 recorded_after = {
@@ -3927,11 +5339,6 @@ class AgentNetworkRunner:
                 # present in the atomic post-execution snapshot, and every exercised
                 # artifact must still have that exact hash. This invalidates a
                 # previously successful test as soon as its source file is revised.
-                exercised_paths = tuple(
-                    path
-                    for path in normalized_paths
-                    if AgentNetworkRunner._python_code_exercises_artifact(code, (path,))
-                )
                 if not exercised_paths or not all(
                     recorded_after.get(path) == current_artifact_versions.get(path)
                     and recorded_before.get(path) == recorded_after.get(path)
@@ -4107,10 +5514,13 @@ class AgentNetworkRunner:
             "全局选项必须放在子命令之前。若返回unrecognized arguments或退出码2，下一次必须依据"
             "usage改变参数顺序或改调公开业务接口，严禁重复同一argv排列；先完成一条最小成功路径，"
             "再扩展异常和并发测试。"
-            "当前制品清单已由程序注入，避免重复 list/read/inspect；实现角色若确认行为缺陷，应先用 "
-            "write_text_file 修复，再执行一次带确定性行为判据的测试。"
-            "实现角色只有在行为判据真实失败且证明交付逻辑有缺陷时才允许修改源码；"
-            "Tester 等验证角色始终不得修改交付源码，只能报告失败；其余情况必须保持哈希不变。"
+            "当前制品清单已由程序注入，避免重复 list/read/inspect。"
+            + (
+                "当前为只读候选诊断。入口调用错误只更正调用；确认业务缺陷后报告阻断，保留源码。"
+                if getattr(getattr(self, "tool_registry", None), "diagnostic_source", None)
+                else "实现角色只有在行为判据真实失败且证明交付逻辑有缺陷时才允许修改源码，随后重新执行。"
+            )
+            + "Tester 等验证角色始终不得修改交付源码，只能报告失败。"
             "外部验证代码不超过3000字符，仅使用一个最小夹具，避免嵌入长日志或"
             "长三引号字符串。诊断组件的 priority 通用合法范围为1-5，1表示最高修复优先级。"
             "临时输入输出只能放入 deliverables/.runtime/，不得写入工作区其他位置，"
@@ -4247,6 +5657,13 @@ class AgentNetworkRunner:
         agent_id: str,
         artifact_paths: Sequence[str] = (),
     ) -> bool:
+        if self._implementation_contract_case_ids() and self._is_acceptance_tester(agent_id):
+            _, _, cases = self._implementation_contract_acceptance_status()
+            return any(
+                row["agent_id"] == agent_id
+                and (not artifact_paths or set(artifact_paths).issubset(row.get("source_paths", ())))
+                for row in cases
+            )
         current_versions: dict[str, str] | None = None
         if self.tool_registry is not None:
             current_versions = self._current_code_artifact_versions()
@@ -4290,7 +5707,12 @@ class AgentNetworkRunner:
                 # bounded remediation cycle.  Keep this anchored to the
                 # beginning of a line so historical prose such as
                 # ``此前为 BLOCKED`` does not become the latest verdict.
-                r"|^\s{0,3}(?:#{1,6}\s*)?(?:\*{1,2})?\s*BLOCKED\b",
+                r"|^\s{0,3}(?:#{1,6}\s*)?(?:\*{1,2})?\s*BLOCKED\b"
+                # A final ruling may be a bulleted Markdown field with an
+                # emoji and bold verdict.  Anchor the label to the line start
+                # so historical prose cannot become the current ruling.
+                r"|^\s{0,3}(?:[-*]\s*)?(?:\*{1,2})?\s*(?:本轮|最终)裁定"
+                r".{0,40}(?:BLOCKED|不予放行|不可放行|未放行)",
                 text,
                 re.I | re.M,
             )
@@ -4304,6 +5726,27 @@ class AgentNetworkRunner:
         """Bind text delivery to role-specific current-artifact evidence."""
 
         output = self._latest_output_for_agent(agent_id)
+        if (
+            self.network.topology.topology_id == "T3"
+            and getattr(self, "_diagnostic_replay", None)
+        ):
+            if alias_key in {"code_generation", "testing"}:
+                return self._diagnostic_replay_alias_satisfied(agent_id, alias_key)
+            if alias_key == "code_review":
+                return self._diagnostic_replay_review_passed(output)
+        if alias_key in {"code_generation", "exercise_development"} and self._current_code_artifact_versions():
+            return bool(
+                output is not None
+                and not self._output_declares_blocked(output)
+                and any(
+                    alias_output_sufficient(alias_key, item.content)
+                    for item in self._outputs_for_agent(agent_id)
+                )
+                and self._output_uses_current_implementation_contract(output)
+                and self._software_artifact_contract_satisfied(
+                    agent_id, alias_key, self.network.agents[agent_id].spec.role
+                )
+            )
         if output is None or not alias_output_sufficient(alias_key, output.content):
             return False
         if alias_key == "testing":
@@ -4356,6 +5799,121 @@ class AgentNetworkRunner:
             )
         return True
 
+    def _diagnostic_replay_review_passed(self, output: AgentOutput | None) -> bool:
+        """Read the bound terminal verdict for a T3 replay diagnostic."""
+        if output is None or not self._output_inspected_current_artifacts(output):
+            return False
+        blocks = re.findall(
+            r"(?ms)^[ \t]{0,3}```json[ \t]*\r?\n(.*?)^[ \t]{0,3}```[ \t]*\r?$",
+            output.content,
+        )
+        verdicts = []
+        for block in blocks or [output.content]:
+            try:
+                verdict = strict_json_loads(block)
+            except ValueError:
+                return False
+            if isinstance(verdict, Mapping) and verdict.get("scope") == "review_result":
+                verdicts.append(verdict)
+        if len(verdicts) != 1:
+            return False
+        verdict = verdicts[0]
+        source_paths = self._bound_source_paths(("primary_source",))
+        current_contract = (self.implementation_contract_binding or {}).get("sha256")
+        if len(source_paths) != 1 or not current_contract:
+            return False
+        source_path = source_paths[0]
+        source_sha = self._current_code_artifact_versions().get(source_path)
+        cases = self._implementation_contract_case_ids()
+        return (
+            bool(source_sha and cases)
+            and verdict.get("agent") == output.agent_id
+            and verdict.get("alias") == "code_review"
+            and verdict.get("source_path") == source_path
+            and verdict.get("source_sha256") == source_sha
+            and verdict.get("implementation_contract_sha256") == current_contract
+            and verdict.get("verdict") == "PASS"
+            and verdict.get("blocking") == []
+            and verdict.get("ac_verdict") == dict.fromkeys(cases, "PASS")
+            and self._implementation_contract_acceptance_status()[0]
+        )
+
+    def _diagnostic_replay_alias_satisfied(
+        self, agent_id: str, alias_key: str,
+    ) -> bool:
+        """Use the registered source and the executed plan for T3 diagnostic roles."""
+        plan = self._diagnostic_replay
+        primary_paths = self._bound_source_paths(("primary_source",))
+        current = self._current_code_artifact_versions()
+        if (
+            len(primary_paths) != 1
+            or current.get(primary_paths[0]) != plan["source_sha256"]
+            or (self.implementation_contract_binding or {}).get("sha256") != plan["contract_sha256"]
+            or not self._software_artifact_contract_satisfied(
+                agent_id, alias_key, self.network.agents[agent_id].spec.role,
+            )
+        ):
+            return False
+        if alias_key == "code_generation":
+            return (
+                agent_id in self._logical_deliverable_owner_ids("primary_source", kind="source_code")
+                and any(
+                    item.model_requests == 0
+                    and len(item.tool_calls) == 1
+                    and item.tool_calls[0].get("name") == "run_python"
+                    and item.tool_calls[0].get("arguments", {}).get("code") == plan["developer"]
+                    and self._has_successful_run_python(item, primary_paths, current)
+                    for item in self._outputs_for_agent(agent_id)
+                )
+            )
+
+        passed, _, evidence = self._implementation_contract_acceptance_status()
+        if not passed:
+            return False
+        covered = set()
+        for row in evidence:
+            if (
+                row["agent_id"] != agent_id
+                or row.get("contract_observation_verified") is not True
+                or primary_paths[0] not in row["source_paths"]
+            ):
+                continue
+            recorded = self.trace[row["trace_index"]]
+            call = recorded.tool_calls[row["tool_call_index"]]
+            case_id = row["acceptance_case_id"]
+            if recorded.model_requests == 0 and call["arguments"].get("code") == plan["tester"].get(case_id):
+                covered.add(case_id)
+        return covered == set(plan["tester"])
+
+    def _diagnostic_json_review_instruction(self) -> str:
+        if "executed_json_example" not in self.delivery_profiles:
+            return ""
+        _, _, ledger = self._implementation_contract_acceptance_status()
+        evidence = _build_executed_json_evidence({
+            "logical_artifact_bindings": self.tool_registry.logical_artifact_bindings(),
+            "functional_alias_assignments": tuple(self.functional_alias_assignments.values()),
+            "implementation_contract_acceptance_evidence": ledger,
+            "diagnostic_replay_enabled": True,
+            "trace": [asdict(item) for item in self.trace],
+        })
+        if evidence is None:
+            return "【实际业务 JSON 样例】当前源码哈希缺少来自成功执行的可核验证据，请记录缺项。\n"
+        provenance = {
+            key: evidence[key] for key in (
+                "source_path", "source_sha256", "agent_id", "trace_index", "tool_call_index", "canonical_sha256",
+            )
+        }
+        return (
+            "【终审可核验的实际业务 JSON 样例】"
+            + json.dumps(provenance, ensure_ascii=False)
+            + "\n```json\n" + evidence["canonical_json"] + "\n```\n"
+            "样例由程序从上述当前源码的真实成功调用中提取，最终答案使用同一来源。"
+            "请核对完整内容及其证据，勿要求将业务样例登记为机器报告。"
+            "Developer 在本次终审后写入 machine_readable_report，记录独立复审结论；"
+            "本阶段报告尚未登记是正常顺序，报告与样例分别核验各自的哈希。"
+            "如有真实源码、样例或契约问题，仍须说明证据并判 BLOCKED。\n"
+        )
+
     def _output_uses_current_implementation_contract(
         self,
         output: AgentOutput,
@@ -4389,6 +5947,56 @@ class AgentNetworkRunner:
             if isinstance(item, Mapping) and item.get("id")
         )
 
+    def _contract_high_risk_case_ids(self) -> tuple[str, ...]:
+        """Identify repeat-execution invariants from the frozen contract.
+
+        These cases are cheap to find before the expensive full acceptance
+        sweep and often expose source defects that a single happy-path call
+        cannot see.  This only changes test order, never the acceptance bar.
+        """
+
+        contract = getattr(self, "implementation_contract", None) or {}
+        repeat_terms = (
+            "幂等", "重复", "再次", "重跑", "第二次", "第三次", "三次",
+            "idempoten", "repeat", "rerun", "re-run", "round-trip",
+        )
+        return tuple(
+            str(case.get("id"))
+            for case in contract.get("acceptance_cases", ())
+            if isinstance(case, Mapping)
+            and case.get("id")
+            and any(
+                term in " ".join(str(case.get(key) or "") for key in ("given", "when", "then")).lower()
+                for term in repeat_terms
+            )
+        )
+
+    def _contract_case_execution_order(
+        self, case_ids: Sequence[str]
+    ) -> tuple[str, ...]:
+        """Run repeated-behavior cases first while preserving all other order."""
+
+        priority = set(self._contract_high_risk_case_ids())
+        requested = tuple(dict.fromkeys(str(value) for value in case_ids if str(value)))
+        return tuple(case for case in requested if case in priority) + tuple(
+            case for case in requested if case not in priority
+        )
+
+    def _contract_developer_preflight_instruction(self) -> str:
+        """Give the source owner the exact frozen repeat invariant to self-check."""
+
+        case_ids = self._contract_high_risk_case_ids()
+        if not case_ids:
+            return ""
+        cases = [self._implementation_contract_case_spec(case_id) for case_id in case_ids]
+        return (
+            "冻结实现契约含重复执行验收。交给Tester前，须用当前登记源码的公开入口"
+            "独立执行输入→输出→再次输入，并以自动失败判据比较输出字节及保留字段；"
+            "不能只调用一次或只检查报告中的自报idempotent。若失败，应如实报告并交修复流程，"
+            "不得宣称通过。对应的冻结用例与decision："
+            + json.dumps(cases, ensure_ascii=False, sort_keys=True)
+        )
+
     def _implementation_contract_case_spec(self, case_id: str) -> dict[str, Any]:
         """Return only one AC and its directly referenced decisions."""
 
@@ -4404,13 +6012,101 @@ class AgentNetworkRunner:
         decision_ids = {
             str(value) for value in case.get("decision_ids", []) if str(value)
         }
-        decisions = [
-            dict(item)
-            for item in contract.get("decisions", [])
-            if isinstance(item, Mapping)
-            and str(item.get("id") or "") in decision_ids
+        contract_decisions = [
+            dict(item) for item in contract.get("decisions", [])
+            if isinstance(item, Mapping) and item.get("id")
         ]
-        return {"acceptance_case": case, "decisions": decisions}
+        # A directly referenced decision can itself say "按 D1 校验".  The
+        # Tester needs that prerequisite to build a valid fixture, while
+        # unrelated decisions should still stay out of this single-AC prompt.
+        while True:
+            expanded = set(decision_ids)
+            for item in contract_decisions:
+                if str(item.get("id")) in decision_ids:
+                    expanded.update(
+                        re.findall(
+                            r"\bD\d+\b",
+                            " ".join(str(item.get(key) or "") for key in (
+                                "subject", "requirement", "rationale"
+                            )),
+                        )
+                    )
+            if expanded == decision_ids:
+                break
+            decision_ids = expanded
+        decisions = [
+            item for item in contract_decisions
+            if str(item.get("id") or "") in decision_ids
+        ]
+        all_rules = list(contract.get("behavior_rules", ()))
+        selected = set(case.get("rule_ids", ()))
+        while True:
+            related = selected | {r["id"] for r in all_rules if set(r.get("overrides", ())) & selected}
+            related |= {i for r in all_rules if r["id"] in selected for i in r.get("overrides", ())}
+            if related == selected:
+                break
+            selected = related
+        rules = [dict(r) for r in all_rules if r.get("id") in selected]
+        return {"acceptance_case": case, "decisions": decisions,
+                **({"behavior_rules": rules} if rules else {})}
+
+    def _contract_repair_matrix(self, missing_ids: Sequence[str]) -> list[dict[str, Any]]:
+        """Keep every frozen acceptance condition visible during source repair.
+
+        A previously green AC can have a narrower test fixture than its frozen
+        given/then, and a source rewrite can regress it.  This matrix is a
+        compact reminder of the contract, not a substitute for Tester evidence.
+        """
+
+        contract = getattr(self, "implementation_contract", None) or {}
+        missing = set(missing_ids)
+        return [
+            {
+                "id": str(case.get("id")),
+                "status_before_repair": (
+                    "missing_or_failed" if str(case.get("id")) in missing else "previously_passed"
+                ),
+                "given": case.get("given"),
+                "when": case.get("when"),
+                "then": case.get("then"),
+            }
+            for case in contract.get("acceptance_cases", ())
+            if isinstance(case, Mapping) and case.get("id")
+        ]
+
+    @staticmethod
+    def _contract_repair_diagnosis_instruction() -> str:
+        return (
+            "每个失败AC须逐项交接：原触发输入、错误分支、修改位置、修改后为何改变该输入的"
+            "结果、尚待验证的条件。修改前先检查拟议补丁是否真的改变原失败输入的分支选择；"
+            "若同名字段在两版本集合中都存在，仅修改大小写比较不会消除集合重叠。"
+            "应按冻结契约的输入识别依据选择分支并保留解析来源；若契约未定义可区分依据，"
+            "如实报告契约缺口，不得猜测或改写契约。写入后的验证必须先重放原失败场景，"
+            "不能用另一个简单成功输入代替。"
+        )
+
+    def _remember_contract_regressions(self, ledger: Sequence[Mapping[str, Any]]) -> None:
+        # Capture before editing: current-hash filtering would otherwise hide
+        # the original reproducer as soon as the source bytes change.
+        saved = dict(getattr(self, "_contract_regressions", {}))
+        for entry in ledger:
+            case_id = str(entry.get("acceptance_case_id") or "")
+            if case_id:
+                saved[case_id] = dict(entry)
+        self._contract_regressions = saved
+
+    def _contract_regression_instruction(self, case_ids: Sequence[str]) -> str:
+        saved = getattr(self, "_contract_regressions", {})
+        records = [saved[case_id] for case_id in case_ids if case_id in saved]
+        if not records:
+            return ""
+        return (
+            "原失败场景回归证据（旧哈希只用于定位，不是当前通过证据）："
+            + json.dumps(records, ensure_ascii=False, sort_keys=True)
+            + "。先使用原输入构造与原契约判据验证当前正式哈希；更新源码身份绑定和临时输出"
+            "路径，不得原样保留旧哈希断言。若原脚本夹具或判据不符合契约，先明确记录错误"
+            "及依据再纠正；不得删除失败断言或换成简单成功输入。"
+        )
 
     def _contract_case_execution_instruction(
         self,
@@ -4428,12 +6124,15 @@ class AgentNetworkRunner:
             or ""
         )
         source_versions = self._current_code_artifact_versions()
+        case_spec = self._implementation_contract_case_spec(case_id)
+        structured = bool(case_spec["acceptance_case"].get("expected_facts") or case_spec["acceptance_case"].get("checks"))
         return (
             phase_intro
+            + self._contract_regression_instruction((case_id,))
             + f"当前只执行{case_id}；这是该用例第{correction_attempt}次独立执行机会。"
             "不得顺带执行其他AC。唯一允许的验收规范如下："
             + json.dumps(
-                self._implementation_contract_case_spec(case_id),
+                case_spec,
                 ensure_ascii=False,
                 sort_keys=True,
             )
@@ -4441,12 +6140,25 @@ class AgentNetworkRunner:
             + json.dumps(source_versions, ensure_ascii=False, sort_keys=True)
             + "。run_python参数acceptance_case_ids必须只含当前ID，代码中必须字面包含"
             "当前ID、完整契约SHA-256和相对源码路径。第一轮工具调用就必须直接import相对路径"
-            "deliverables下的正式源码、调用其公开main(argv)或公共业务接口，把返回值保存为"
-            "result并设置自动失败判据；不要先做目录、哈希或导入探针。脚本必须少于2500字符。"
+            "deliverables下的正式源码，调用其公开main(argv)或公共业务接口。不要先做目录、哈希或导入探针。"
+            "脚本必须少于2500字符。"
             "不得把程序注入的Windows绝对路径复制进Python字符串，因为反斜杠会形成转义；"
             "源码身份用module.__file__或相对路径核对，夹具和输出使用"
-            "pathlib.Path('deliverables')下的相对子目录。判据只能来自上面的当前AC then和"
-            "直接引用decision，不得混入其他decision。失败时如实记录，不得修改源码。"
+            "pathlib.Path('deliverables')下的相对子目录。若given写的是‘含’某些目标字段而非"
+            "‘仅含’这些字段，测试夹具还须补齐冻结decision规定的其他必填前提，并使用合法"
+            "基础值；不得把遗漏无关必填字段导致的失败误归因为当前AC的产品缺陷。"
+            "多步AC必须按given/when明确的输入来源执行；若预期已迁移状态，却未明确第二次"
+            "读取首步产物或其他新版输入，应如实报告契约前提不完整，不能把重复读取旧输入"
+            "得到普通成功状态记为源码缺陷。"
+            "调用argparse式main(argv)时argv只放选项和参数，不放脚本文件名；报告字段应按"
+            "实际JSON类型检查，不得臆造字段层级或列表元素类型。失败时如实记录，不得修改源码。"
+            + (
+                "使用完整 fixture，直接调用工具已注入的 observe_acceptance 包裹真实入口，无需 import，"
+                "并绑定 checks 指定的 before/after 路径。"
+                "调用完成后结束脚本，程序将实际业务结果和快照与冻结预期比对。"
+                if structured else
+                "判据只来自本用例及直接引用的决定。脚本应自动失败；多个场景可按场景累积失败项后抛错。"
+            )
         )
 
     @staticmethod
@@ -4454,6 +6166,7 @@ class AgentNetworkRunner:
         missing_ids: Sequence[str],
         *,
         source_was_revised: bool,
+        priority_ids: Sequence[str] = (),
     ) -> tuple[str, ...]:
         """Retest ledger gaps even when remediation leaves source unchanged.
 
@@ -4463,7 +6176,311 @@ class AgentNetworkRunner:
         """
 
         _ = source_was_revised
-        return tuple(str(value) for value in missing_ids if str(value))
+        requested = tuple(dict.fromkeys(str(value) for value in missing_ids if str(value)))
+        priority = set(priority_ids)
+        return tuple(case for case in requested if case in priority) + tuple(
+            case for case in requested if case not in priority
+        )
+
+    def _implementation_contract_failure_ledger(
+        self,
+        case_ids: Sequence[str],
+        *,
+        output_limit: int = 1600,
+    ) -> tuple[dict[str, Any], ...]:
+        """Return the latest current-hash execution failure for each AC.
+
+        Only calls whose before/after artifact snapshots both match the current
+        formal source are included.  Gate-rejected or stale-hash scripts are
+        therefore left to Tester correction instead of being misreported to
+        Developer as product defects.
+        """
+
+        requested = tuple(dict.fromkeys(str(value) for value in case_ids if str(value)))
+        requested_set = set(requested)
+        current = self._current_code_artifact_versions()
+        latest: dict[str, dict[str, Any]] = {}
+        if not requested or not current:
+            return ()
+        for trace_index, output in enumerate(self.trace):
+            for call_index, call in enumerate(output.tool_calls):
+                if (
+                    call.get("name") != "run_python"
+                    or call.get("ok") is True
+                    or call.get("failure_kind") not in (None, "execution_error")
+                ):
+                    continue
+                arguments = call.get("arguments")
+                if not isinstance(arguments, Mapping):
+                    continue
+                declared = tuple(
+                    str(value)
+                    for value in arguments.get("acceptance_case_ids", ())
+                    if str(value) in requested_set
+                )
+                if len(declared) != 1:
+                    continue
+                exercised = self._business_paths_for_call(call, tuple(current))
+                if not exercised:
+                    continue
+                before = {
+                    str(item.get("path") or "").replace("\\", "/"): str(
+                        item.get("sha256") or ""
+                    )
+                    for item in call.get("artifacts_before", ())
+                    if isinstance(item, Mapping)
+                }
+                after = {
+                    str(item.get("path") or "").replace("\\", "/"): str(
+                        item.get("sha256") or ""
+                    )
+                    for item in call.get("artifacts_after", ())
+                    if isinstance(item, Mapping)
+                }
+                if not all(
+                    before.get(path) == current[path]
+                    and after.get(path) == current[path]
+                    for path in exercised
+                ):
+                    continue
+                case_id = declared[0]
+                actual = str(call.get("output") or "")
+                if len(actual) > output_limit:
+                    actual = actual[-output_limit:]
+                latest[case_id] = {
+                    "acceptance_case_id": case_id,
+                    "acceptance_spec": self._implementation_contract_case_spec(case_id),
+                    "trace_index": trace_index,
+                    "tool_call_index": call_index,
+                    "agent_id": output.agent_id,
+                    "failure_kind": str(call.get("failure_kind") or "execution_error"),
+                    "actual_result_tail": actual,
+                    "validation_code": str(arguments.get("code") or "")[:3000],
+                    "source_versions": {path: current[path] for path in exercised},
+                }
+        return tuple(latest[case_id] for case_id in requested if case_id in latest)
+
+    async def _run_additional_manager_contract_remediation(
+        self,
+        *,
+        task: str,
+        manager_results: Mapping[str, AgentOutput],
+        worker_results: dict[str, AgentOutput],
+        final_review_ids: Sequence[str],
+        remediation_ids: Sequence[str],
+        latest_reviews: Mapping[str, AgentOutput],
+        round_start: int,
+    ) -> tuple[int, bool]:
+        """Run the second and final contract remediation cycle for T4.
+
+        The first cycle remains the normal final-review closure.  This second
+        cycle exists only for failures first revealed by the full new-hash AC
+        retest.  It reuses the same fixed-role Agents and never loops beyond
+        the policy limit.
+        """
+
+        if FINAL_REMEDIATION_MAX_CYCLES < 2:
+            return 0, False
+        if getattr(self.tool_registry, "diagnostic_source", None):
+            return 0, False
+        _, missing_ids, _ = self._implementation_contract_acceptance_status()
+        if not self._final_review_requires_remediation(
+            latest_reviews,
+            final_review_ids,
+        ):
+            return 0, False
+        versions_before = self._current_code_artifact_versions()
+        if not versions_before or not remediation_ids:
+            return 0, False
+        failure_ledger = self._implementation_contract_failure_ledger(missing_ids)
+        self._remember_contract_regressions(failure_ledger)
+        repair_matrix = self._contract_repair_matrix(missing_ids)
+        phase_count = 1
+        context = tuple([*manager_results.values(), *worker_results.values()])
+        remediated = await self._run_batch_with_phase(
+            tuple(remediation_ids),
+            task,
+            {
+                agent_id: tuple(
+                    output for output in context if output.agent_id != agent_id
+                )
+                for agent_id in remediation_ids
+            },
+            round_start + phase_count,
+            (
+                "这是最多两轮最终修复中的第2轮，也是最后一轮。第1轮后的完整新哈希复测仍"
+                "发现阻断。先inspect_artifacts确认当前源码，再用read_file读取失败AC共同涉及的"
+                "精确区段；逐个对照每个失败AC的给定输入、预期结果和实际结果，再修复各自"
+                "有当前哈希执行证据的根因。只有证据支持时才合并为共同根因，不得只修第一项，"
+                "不得改写冻结契约或测试标准。当前缺失或失败AC="
+                f"{json.dumps(list(missing_ids), ensure_ascii=False)}。程序生成的当前哈希失败账本="
+                f"{json.dumps(failure_ledger, ensure_ascii=False, sort_keys=True)}。"
+                + self._contract_repair_diagnosis_instruction()
+                +
+                "以下是全部冻结AC的精简回归矩阵；previously_passed也必须维持其完整given/then，"
+                "旧测试只覆盖部分场景不代表整个契约已经由新源码满足："
+                f"{json.dumps(repair_matrix, ensure_ascii=False, sort_keys=True)}。"
+                "账本未列出的AC没有可归因于源码的真实执行失败，只能由Tester纠正脚本。优先用"
+                "replace_artifact_text精确修改；确需完整覆盖时继续使用同一路径和logical_id，长源码"
+                "按不超过5000字符分块、mode=auto、最后一块finalize=true。保持公开接口和固定"
+                "路径，不得创建平行源码、探针或借用报告路径。本阶段只读取和写入，"
+                "不要在写入前消耗预算复现旧哈希问题。写入后的独立验证阶段才开放"
+                "run_python；Developer验证不替代Tester在最终哈希上的全部AC独立复测。"
+            ),
+            authoritative_artifact_refresh=True,
+            phase_tool_names=(
+                "inspect_artifacts",
+                "read_file",
+                "replace_artifact_text",
+                "write_text_file",
+                "register_artifact",
+            ),
+            phase_max_tool_rounds=18,
+            phase_require_owned_formal_writes=True,
+            phase_primary_source_first=True,
+        )
+        worker_results.update(remediated)
+        versions_after_write = self._current_code_artifact_versions()
+        source_was_revised = self._versions_changed(
+            versions_before,
+            versions_after_write,
+        )
+        if source_was_revised:
+            source_paths = self._bound_source_paths(("primary_source",))
+            for owner_attempt in range(1, 3):
+                missing_owners = tuple(
+                    agent_id for agent_id in remediation_ids
+                    if not self._agent_has_execution_evidence(agent_id, source_paths)
+                )
+                if not missing_owners:
+                    break
+                phase_count += 1
+                context = tuple([*manager_results.values(), *worker_results.values()])
+                previous_errors = [
+                    str(call.get("output") or "")[-1200:]
+                    for output in self.trace
+                    if output.agent_id in missing_owners
+                    for call in output.tool_calls
+                    if call.get("name") == "run_python" and call.get("ok") is False
+                ][-3:]
+                owner_verification = await self._run_batch_with_phase(
+                    missing_owners,
+                    task,
+                    {
+                        agent_id: tuple(
+                            output for output in context if output.agent_id != agent_id
+                        )
+                        for agent_id in missing_owners
+                    },
+                    round_start + phase_count,
+                    (
+                        f"第2轮源码新哈希的Developer业务验证，第{owner_attempt}/2次机会。"
+                        "确认正式路径后直接import并调用公开业务入口，给result和实际输出设置自动失败"
+                        "判据；每次脚本少于3000字符。不得使用--help、文本搜索或哈希探针，"
+                            "不得继续修改源码。优先验证本轮失败AC的真实场景，不得只做AC1之类"
+                            "无关的最小成功路径；given未说‘仅含’时应补齐其他必填前提。"
+                            "只有当前哈希真实成功执行业务才进入Tester全量复测。待检查AC="
+                            f"{json.dumps(list(missing_ids), ensure_ascii=False)}。"
+                        f"前次运行错误：{json.dumps(previous_errors, ensure_ascii=False)}"
+                            + self._contract_regression_instruction(missing_ids)
+                    ),
+                    authoritative_artifact_refresh=True,
+                    phase_tool_names=("inspect_artifacts", "run_python"),
+                    phase_max_tool_rounds=5,
+                    phase_require_behavioral_run=True,
+                )
+                worker_results.update(owner_verification)
+
+        owner_verification_passed = all(
+            self._agent_has_execution_evidence(
+                agent_id, self._bound_source_paths(("primary_source",))
+            )
+            for agent_id in remediation_ids
+        )
+
+        tester_ids = tuple(
+            agent_id
+            for agent_id in worker_results
+            if self.network.agents[agent_id].spec.role is Role.TESTER
+            or str(
+                self.functional_alias_assignments.get(agent_id, {}).get(
+                    "alias_key", ""
+                )
+            )
+            == "testing"
+        )
+        if tester_ids and owner_verification_passed:
+            _, ledger_missing_ids, _ = self._implementation_contract_acceptance_status()
+            retest_case_ids = self._contract_retest_case_ids_after_remediation(
+                ledger_missing_ids,
+                source_was_revised=source_was_revised,
+                priority_ids=missing_ids,
+            )
+            for case_id in retest_case_ids:
+                for case_attempt in range(1, 3):
+                    phase_count += 1
+                    context = tuple([*manager_results.values(), *worker_results.values()])
+                    tests = await self._run_batch_with_phase(
+                        tester_ids,
+                        task,
+                        {
+                            agent_id: tuple(
+                                output
+                                for output in context
+                                if output.agent_id != agent_id
+                            )
+                            for agent_id in tester_ids
+                        },
+                        round_start + phase_count,
+                        self._contract_case_execution_instruction(
+                            case_id,
+                            phase_intro=(
+                                "这是第2轮修复后的单用例最终复测。"
+                                if case_attempt == 1
+                                else "上一阶段未形成有效账本；这是最后一次测试脚本纠错。"
+                            ),
+                            correction_attempt=case_attempt,
+                        ),
+                        authoritative_artifact_refresh=True,
+                        phase_tool_names=("run_python",),
+                        phase_max_tool_rounds=4,
+                        phase_require_behavioral_run=True,
+                    )
+                    worker_results.update(tests)
+                    _, still_missing, _ = self._implementation_contract_acceptance_status()
+                    if case_id not in still_missing:
+                        break
+
+        self._restore_unverified_source_rewrites()
+        authoritative_versions = self._current_code_artifact_versions()
+        phase_count += 1
+        context = tuple([*manager_results.values(), *worker_results.values()])
+        reviews = await self._run_batch_with_phase(
+            tuple(final_review_ids),
+            task,
+            {
+                agent_id: tuple(
+                    output for output in context if output.agent_id != agent_id
+                )
+                for agent_id in final_review_ids
+            },
+            round_start + phase_count,
+            (
+                self._current_contract_review_evidence()
+                + "这是第2轮且最后一轮修复后的只读复审。先inspect_artifacts确认最终权威哈希，"
+                "再用read_file核对失败根因和相邻逻辑，并以程序当前哈希逐AC账本为准。不得修改或"
+                "运行源码；逐项给出closed/open状态并明确放行或BLOCKED，不得沿用旧哈希结论。"
+                f"本次唯一有效源码版本：{json.dumps(authoritative_versions, ensure_ascii=False, sort_keys=True)}"
+            ),
+            authoritative_artifact_refresh=True,
+            phase_tool_names=("inspect_artifacts", "read_file"),
+            phase_max_tool_rounds=5,
+        )
+        worker_results.update(reviews)
+        return phase_count, self._versions_changed(
+            versions_before,
+            authoritative_versions,
+        )
 
     @staticmethod
     def _report_publish_retry_required(
@@ -4563,9 +6580,87 @@ class AgentNetworkRunner:
         """
 
         acceptance_passed, _, _ = self._implementation_contract_acceptance_status()
+        if acceptance_passed and self._reviews_declare_contract_only_blocker(
+            final_reviews, final_review_ids
+        ):
+            return False
         return (not acceptance_passed) or any(
             self._output_declares_blocked(final_reviews.get(agent_id))
             for agent_id in final_review_ids
+        )
+
+    def _reviews_declare_contract_only_blocker(
+        self, reviews: Mapping[str, AgentOutput], reviewer_ids: Sequence[str]
+    ) -> bool:
+        """Never infer a contract-only blocker from free-form prose.
+
+        This skips source remediation; the blocked review still prevents
+        release and the frozen contract remains immutable.
+        """
+        blocked = [reviews.get(i) for i in reviewer_ids
+                   if self._output_declares_blocked(reviews.get(i))]
+        if not blocked:
+            return False
+        for output in blocked:
+            matches = re.findall(r"```contract_blocker\s*(\{.*?\})\s*```",
+                                 output.content, re.S)
+            if len(matches) != 1:
+                return False
+            try:
+                payload = json.loads(matches[0])
+                if payload.get("scope") != "contract_only":
+                    return False
+                self._validate_contract_review(
+                    json.dumps({"consistent": False, "conflicts": payload.get("conflicts")}, ensure_ascii=False),
+                    self.implementation_contract or {},
+                    allow_conflicts=True,
+                )
+            except (ImplementationContractError, ValueError, AttributeError):
+                return False
+        return True
+
+    def _current_contract_review_evidence(self) -> str:
+        if not self._implementation_contract_case_ids():
+            return ""
+        _, missing, ledger = self._implementation_contract_acceptance_status()
+        witnesses = {}
+        for row in ledger:
+            case_id = row["acceptance_case_id"]
+            if row.get("contract_observation_verified") is not True:
+                continue
+            call = self.trace[row["trace_index"]].tool_calls[row["tool_call_index"]]
+            case = self._implementation_contract_case_spec(case_id)["acceptance_case"]
+            record = {
+                "trace_index": row["trace_index"],
+                "tool_call_index": row["tool_call_index"],
+                "verified_facts": case.get("expected_facts", {}),
+                "verified_snapshot_checks": case.get("checks", []),
+            }
+            json_witness = None
+            for obs in call.get("acceptance_observations", ()):
+                facts = obs.get("facts", {})
+                value = facts.get("output")
+                if getattr(self, "_diagnostic_replay", None):
+                    value = obs.get("executed_json", value)
+                if obs.get("path") in row["source_paths"] and facts.get("exit_code") == 0 and isinstance(value, (list, dict)):
+                    json_witness = value
+                    break
+            if json_witness is not None:
+                record["observed_json_example_keys"] = list(json_witness) if isinstance(json_witness, dict) else []
+                record["observed_json_sha256"] = hashlib.sha256(
+                    json.dumps(json_witness, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                ).hexdigest()
+            witnesses[case_id] = record
+        snapshot = {
+            "current_source": self._current_code_artifact_versions(),
+            "missing_cases": list(missing),
+            "verified_cases": witnesses,
+        }
+        return (
+            "【程序从当前源码哈希提取的 Tester 验收证据】"
+            + json.dumps(snapshot, ensure_ascii=False, sort_keys=True)
+            + "。请独立审核契约冲突和交付缺陷。若认为实测证据不适用，须说明用例前提或实际证据"
+              "与冻结要求的具体差异；不同夹具的退出码不构成同一场景冲突。\n"
         )
 
     def _implementation_contract_acceptance_status(
@@ -4591,15 +6686,7 @@ class AgentNetworkRunner:
         covered: set[str] = set()
         for row in self._successful_current_business_calls():
             agent_id = str(row.get("agent_id") or "")
-            agent = self.network.agents.get(agent_id)
-            alias_key = str(
-                self.functional_alias_assignments.get(agent_id, {}).get(
-                    "alias_key", ""
-                )
-            )
-            if agent is None or not (
-                agent.spec.role is Role.TESTER or alias_key == "testing"
-            ):
+            if not self._is_acceptance_tester(agent_id):
                 continue
             declared = tuple(
                 str(value)
@@ -4614,22 +6701,52 @@ class AgentNetworkRunner:
         missing = tuple(case_id for case_id in required if case_id not in covered)
         return not missing, missing, tuple(evidence)
 
+    def _is_acceptance_tester(self, agent_id: str) -> bool:
+        agent = self.network.agents.get(agent_id)
+        return agent is not None and (
+            agent.spec.role is Role.TESTER
+            or self.functional_alias_assignments.get(agent_id, {}).get("alias_key") == "testing"
+        )
+
     def _successful_current_business_calls(self) -> list[dict[str, Any]]:
         """Return trace-bound successful business calls for current source hashes."""
 
         current = self._current_code_artifact_versions()
         rows: list[dict[str, Any]] = []
+        if not current:
+            return rows
         for trace_index, output in enumerate(self.trace):
             for call_index, call in enumerate(output.tool_calls):
-                if call.get("name") != "run_python" or call.get("ok") is not True:
+                if call.get("name") != "run_python":
                     continue
                 arguments = call.get("arguments")
-                code = str(arguments.get("code") or "") if isinstance(arguments, Mapping) else ""
-                exercised = tuple(
-                    path
-                    for path in current
-                    if self._python_code_exercises_business_behavior(code, (path,))
+                declared = arguments.get("acceptance_case_ids") if isinstance(arguments, Mapping) else None
+                case = (
+                    self._implementation_contract_case_spec(str(declared[0]))["acceptance_case"]
+                    if isinstance(declared, (tuple, list)) and len(declared) == 1
+                    and self._is_acceptance_tester(output.agent_id) else {}
                 )
+                structured = bool(case.get("expected_facts") or case.get("checks"))
+                if call.get("ok") is not True and not (
+                    structured and call.get("failure_kind") == "execution_error"
+                    and call.get("script_error_type") == "AssertionError"
+                ):
+                    continue
+                exercised = self._business_paths_for_call(call, tuple(current), use_observations=structured)
+                if structured:
+                    observations = [
+                        item for item in call.get("acceptance_observations", ())
+                        if isinstance(item, Mapping) and item.get("path") in exercised
+                        and any(
+                            item.get("path") == entry.get("path") and item.get("entrypoint") == entry.get("entrypoint")
+                            for entry in (call.get("runtime_entrypoint_calls") or ())
+                        )
+                    ]
+                    try:
+                        verify_acceptance_observations(case, observations)
+                    except (ValueError, TypeError, KeyError):
+                        continue
+                    exercised = tuple(path for path in exercised if any(item["path"] == path for item in observations))
                 if not exercised:
                     continue
                 before = {
@@ -4659,6 +6776,8 @@ class AgentNetworkRunner:
                         "agent_id": output.agent_id,
                         "agent_role": output.role,
                         "source_sha256": [current[path] for path in exercised],
+                        "source_paths": list(exercised),
+                        "contract_observation_verified": structured,
                         "acceptance_case_ids": list(
                             arguments.get("acceptance_case_ids", ())
                             if isinstance(arguments, Mapping)
@@ -4885,11 +7004,23 @@ class AgentNetworkRunner:
                     )
             claimed: set[tuple[int, int, str, str]] = set()
             for index, item in enumerate(succeeded, start=1):
-                recorded_hash = str(
-                    item.get("source_sha256")
-                    or item.get("executed_version_sha256")
-                    or ""
+                raw_source = item.get("source_sha256")
+                source_hashes = (
+                    [str(value) for value in raw_source]
+                    if isinstance(raw_source, (list, tuple))
+                    else [str(raw_source)] if raw_source else []
                 )
+                executed_hash = str(item.get("executed_version_sha256") or "")
+                recorded_hash = executed_hash or (
+                    source_hashes[0] if len(source_hashes) == 1 else ""
+                )
+                if source_hashes and (
+                    recorded_hash not in source_hashes
+                    or any(value not in current_hashes for value in source_hashes)
+                ):
+                    issues.append(
+                        f"机器可读报告成功执行记录{index}的源码哈希字段相互冲突"
+                    )
                 if not recorded_hash or recorded_hash not in current_hashes:
                     issues.append(
                         f"机器可读报告成功执行记录{index}未绑定当前源码哈希"
@@ -5474,6 +7605,7 @@ class AgentNetworkRunner:
         phase_require_behavioral_run: bool = False,
         phase_require_owned_formal_writes: bool = False,
         phase_primary_source_first: bool = False,
+        phase_json_response: bool = False,
     ) -> dict[str, AgentOutput]:
         outputs = await asyncio.gather(
             *(
@@ -5489,12 +7621,175 @@ class AgentNetworkRunner:
                     phase_require_behavioral_run,
                     phase_require_owned_formal_writes,
                     phase_primary_source_first,
+                    phase_json_response,
                 )
                 for agent_id in agent_ids
             )
         )
         self._capture_verified_source_checkpoints()
         return {output.agent_id: output for output in outputs}
+
+
+def _json_objects_in_text(text: str) -> tuple[dict[str, Any] | list[Any], ...]:
+    """Extract complete JSON objects/arrays embedded in ordinary stdout."""
+
+    decoder = json.JSONDecoder()
+    found: list[dict[str, Any] | list[Any]] = []
+    seen: set[str] = set()
+    for index, character in enumerate(text):
+        if character not in "[{":
+            continue
+        try:
+            value, _ = decoder.raw_decode(text, index)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(value, (dict, list)):
+            continue
+        canonical = json.dumps(
+            value,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        if canonical in seen:
+            continue
+        seen.add(canonical)
+        found.append(value)
+    return tuple(found)
+
+
+def _build_executed_json_evidence(
+    report: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """Bind one actual JSON stdout value to a current-source behavioral run."""
+
+    primary = next(
+        (
+            item
+            for item in report.get("logical_artifact_bindings", [])
+            if isinstance(item, Mapping)
+            and item.get("logical_id") == "primary_source"
+            and item.get("valid") is True
+        ),
+        None,
+    )
+    if not isinstance(primary, Mapping):
+        return None
+    source_path = str(primary.get("path") or "").replace("\\", "/")
+    source_hash = str(primary.get("sha256") or "")
+    source_name = Path(source_path).name
+    assignments = [
+        item
+        for item in report.get("functional_alias_assignments", [])
+        if isinstance(item, Mapping) and item.get("agent_id")
+    ]
+    tester_ids = {
+        str(item.get("agent_id"))
+        for item in assignments
+        if str(item.get("alias_key") or "") == "testing"
+    }
+    owner_ids = {
+        str(item.get("agent_id"))
+        for item in assignments
+        if str(item.get("alias_key") or "") == str(primary.get("owner") or "")
+    }
+    verified_calls = {
+        (row.get("trace_index"), row.get("tool_call_index"))
+        for row in report.get("implementation_contract_acceptance_evidence", ())
+        if row.get("contract_observation_verified") is True
+    }
+    candidates: list[dict[str, Any]] = []
+    for trace_index, output in enumerate(report.get("trace", [])):
+        if not isinstance(output, Mapping):
+            continue
+        agent_id = str(output.get("agent_id") or "")
+        if (tester_ids or owner_ids) and agent_id not in tester_ids | owner_ids:
+            continue
+        for call_index, call in enumerate(output.get("tool_calls", [])):
+            structured_verified = (trace_index, call_index) in verified_calls
+            if (
+                not isinstance(call, Mapping)
+                or call.get("name") != "run_python"
+                or (call.get("ok") is not True and not structured_verified)
+            ):
+                continue
+            arguments = call.get("arguments")
+            code = str(arguments.get("code") or "") if isinstance(arguments, Mapping) else ""
+            normalized_code = code.replace("\\", "/")
+            if source_path not in normalized_code and source_name not in normalized_code:
+                continue
+            if not AgentNetworkRunner._business_paths_for_call(call, (source_path,), use_observations=structured_verified):
+                continue
+            def has_current_hash(snapshot: str) -> bool:
+                return any(
+                    isinstance(item, Mapping)
+                    and str(item.get("path") or "").replace("\\", "/") == source_path
+                    and str(item.get("sha256") or "") == source_hash
+                    for item in call.get(snapshot, [])
+                )
+            if not has_current_hash("artifacts_after") or (
+                call.get("runtime_entrypoint_calls") is not None and not has_current_hash("artifacts_before")
+            ):
+                continue
+            observations = [
+                item for item in call.get("acceptance_observations", ())
+                if isinstance(item, Mapping) and item.get("path") == source_path
+            ]
+            if observations:
+                if agent_id in tester_ids and not structured_verified:
+                    continue
+                values = []
+                for item in observations:
+                    facts = item.get("facts", {})
+                    value = facts.get("output")
+                    if report.get("diagnostic_replay_enabled") is True:
+                        value = item.get("executed_json", value)
+                    if facts.get("exit_code") == 0 and isinstance(value, (dict, list)):
+                        values.append(value)
+            else:
+                try:
+                    payload = json.loads(str(call.get("output") or ""))
+                except (json.JSONDecodeError, TypeError):
+                    continue
+                if not isinstance(payload, Mapping) or payload.get("exit_code") != 0:
+                    continue
+                values = _json_objects_in_text(str(payload.get("stdout") or ""))
+            if not values:
+                continue
+            value = max(
+                values,
+                key=lambda item: len(json.dumps(item, ensure_ascii=False)),
+            )
+            canonical = json.dumps(
+                value,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            candidates.append(
+                {
+                    "source_path": source_path,
+                    "source_sha256": source_hash,
+                    "agent_id": agent_id,
+                    "agent_role": output.get("role"),
+                    "trace_index": trace_index,
+                    "tool_call_index": call_index,
+                    "canonical_json": canonical,
+                    "observed_business_output": bool(observations),
+                    "canonical_sha256": hashlib.sha256(
+                        canonical.encode("utf-8")
+                    ).hexdigest(),
+                    "json_value": value,
+                }
+            )
+    tester_candidates = [
+        item for item in candidates if str(item.get("agent_id")) in tester_ids
+    ]
+    pool = tester_candidates or [
+        item for item in candidates if str(item.get("agent_id")) in owner_ids
+    ]
+    observed_pool = [item for item in pool if item["observed_business_output"]]
+    return dict((observed_pool or pool)[-1]) if pool else None
 
 
 def parse_role_counts(values: Sequence[str]) -> dict[Role, int]:

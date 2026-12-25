@@ -18,7 +18,7 @@ class EvaluationPromptTests(unittest.TestCase):
         self.assertIn("requires inline source text", EVALUATION_SYSTEM)
 
     def test_policy_version_records_semantic_change(self) -> None:
-        self.assertEqual(EVALUATION_POLICY_VERSION, "3.4")
+        self.assertEqual(EVALUATION_POLICY_VERSION, "3.5")
 
 
 if __name__ == "__main__":

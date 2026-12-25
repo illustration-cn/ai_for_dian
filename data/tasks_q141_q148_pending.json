@@ -1,0 +1,547 @@
+{
+  "schema_version": "1.0",
+  "status": "pending_task_revision",
+  "notes": [
+    "Q141–Q148 暂从主任务集移出，等待重新定义业务输入、输出和验收边界。tasks 保留原任务记录，requirement_reviews 保留原必答项审核记录。"
+  ],
+  "tasks": [
+    {
+      "schema_version": "1.3",
+      "task_id": "Q141",
+      "title": "多Agent离线故障诊断工具",
+      "prompt": "请设计并实现一个只读的Python故障诊断工具。环境诊断Agent检查解释器、环境变量和文件权限，依赖诊断Agent检查缺失包、版本冲突和导入链，代码诊断Agent检查语法、异常栈和明显逻辑错误；验证阶段使用内置的最小示例项目运行工具，最后由汇总Agent生成按置信度和修复优先级排序的JSON报告。所有Agent必须围绕同一个共享项目目录工作，工具不得修改被诊断项目。",
+      "source": {
+        "kind": "imitated",
+        "file": "candidate_complex_topology_tasks_review.json",
+        "section": "人工审核新增的复杂拓扑任务",
+        "group": null
+      },
+      "split": null,
+      "labels": {
+        "task_type": "multi_agent_software_delivery",
+        "complexity": "high",
+        "dependency": "shared_artifact",
+        "project_direction": null,
+        "feedback_requirement": "test_and_report"
+      },
+      "assets": [],
+      "evaluation_spec": "evaluation_specs/Q141.json",
+      "review_status": "reviewed",
+      "metadata": {
+        "design_intent": "failure_prone",
+        "expected_topology_candidates": [
+          "T4"
+        ],
+        "topology_reason": "四类专业诊断结果需要中心协调、共享目录、测试和统一排序",
+        "required_elements_source": "data/task_required_elements_review.json",
+        "candidate_task_id": "C001",
+        "task_requirement_audit_version": "1.3",
+        "task_requirement_audit_basis": "human_organized_required_elements_with_dynamic_rubric_dimensions"
+      },
+      "required_answer_elements": [
+        "实现可独立运行的Python只读故障诊断工具",
+        "由环境诊断Agent检查解释器、环境变量和文件权限并给出诊断依据",
+        "由依赖诊断Agent检查缺失包、版本冲突和模块导入链并给出诊断依据",
+        "由代码诊断Agent检查语法错误、异常栈和明显逻辑错误并给出诊断依据",
+        "针对同一共享项目目录运行诊断工具并报告验证命令和实际结果",
+        "保证诊断过程不修改被诊断项目",
+        "提供内置最小示例项目和运行方式",
+        "由汇总Agent生成包含错误类型、证据、置信度、修复建议和优先级的完整可解析JSON报告",
+        "说明各Agent的真实产物、交接关系和最终整合结论"
+      ],
+      "requires_multi_agent": true,
+      "minimum_topology_agents": 4,
+      "context_required": false,
+      "context_status": "not_required",
+      "required_context_files": [],
+      "rubric_dimension_mode": "dynamic"
+    },
+    {
+      "schema_version": "1.3",
+      "task_id": "Q142",
+      "title": "CSV清洗程序反馈闭环",
+      "prompt": "让需求分析Agent定义一个CSV清洗程序的输入输出和边界条件，让代码生成Agent把实现写入clean_csv.py，让测试Agent针对缺失列、空值、重复行、非法日期和UTF-8中文数据运行测试。如果测试失败，代码生成Agent必须修改同一个clean_csv.py，测试Agent再对修正版复测。最终交付代码、测试命令、首次结果、修正说明和复测结果。",
+      "source": {
+        "kind": "imitated",
+        "file": "candidate_complex_topology_tasks_review.json",
+        "section": "人工审核新增的复杂拓扑任务",
+        "group": null
+      },
+      "split": null,
+      "labels": {
+        "task_type": "code_feedback_loop",
+        "complexity": "high",
+        "dependency": "iterative",
+        "project_direction": null,
+        "feedback_requirement": "revision_and_retest"
+      },
+      "assets": [],
+      "evaluation_spec": "evaluation_specs/Q142.json",
+      "review_status": "reviewed",
+      "metadata": {
+        "design_intent": "failure_prone_and_non_t0",
+        "expected_topology_candidates": [
+          "T3",
+          "T4"
+        ],
+        "topology_reason": "开发与测试需要基于同一文件形成真实双向反馈",
+        "required_elements_source": "data/task_required_elements_review.json",
+        "candidate_task_id": "C002",
+        "task_requirement_audit_version": "1.3",
+        "task_requirement_audit_basis": "human_organized_required_elements_with_dynamic_rubric_dimensions"
+      },
+      "required_answer_elements": [
+        "呈现需求分析Agent定义的CSV输入格式、输出格式和边界条件",
+        "由代码生成Agent将完整实现写入共享工作区的clean_csv.py",
+        "由测试Agent对clean_csv.py测试缺失列、空值、重复行、非法日期和UTF-8中文数据",
+        "呈现首次测试命令、输入、实际结果和结论",
+        "若首次测试失败则按反馈修改同一个clean_csv.py",
+        "对修正版clean_csv.py执行复测并呈现实际结果",
+        "交付最终完整代码和可复制运行命令",
+        "区分首次版本、测试发现、修正内容和复测结论"
+      ],
+      "requires_multi_agent": true,
+      "minimum_topology_agents": 3,
+      "context_required": false,
+      "context_status": "not_required",
+      "required_context_files": [],
+      "rubric_dimension_mode": "dynamic"
+    },
+    {
+      "schema_version": "1.3",
+      "task_id": "Q143",
+      "title": "并行评审命令行工具方案",
+      "prompt": "需求分析Agent、代码生成Agent和测试Agent分别独立给出一个待办事项命令行工具的需求边界、完整实现和测试方案，再由总结Agent整合。代码应支持新增、完成、列出和JSON持久化；测试必须覆盖损坏JSON、重复编号和并发写入风险。整合时不能删除三个Agent的具体产物，也不能声称尚未运行的测试已经通过。",
+      "source": {
+        "kind": "imitated",
+        "file": "candidate_complex_topology_tasks_review.json",
+        "section": "人工审核新增的复杂拓扑任务",
+        "group": null
+      },
+      "split": null,
+      "labels": {
+        "task_type": "parallel_multi_agent_delivery",
+        "complexity": "high",
+        "dependency": "parallel_then_merge",
+        "project_direction": null,
+        "feedback_requirement": null
+      },
+      "assets": [],
+      "evaluation_spec": "evaluation_specs/Q143.json",
+      "review_status": "reviewed",
+      "metadata": {
+        "design_intent": "non_t0_topology_discrimination",
+        "expected_topology_candidates": [
+          "T1"
+        ],
+        "topology_reason": "规划、开发和测试可并行独立产出，再单向汇聚整合",
+        "required_elements_source": "data/task_required_elements_review.json",
+        "candidate_task_id": "C003",
+        "task_requirement_audit_version": "1.3",
+        "task_requirement_audit_basis": "human_organized_required_elements_with_dynamic_rubric_dimensions"
+      },
+      "required_answer_elements": [
+        "呈现需求分析Agent给出的功能边界、数据结构和异常条件",
+        "呈现代码生成Agent提供的可运行待办事项命令行工具",
+        "实现新增、完成、列出和JSON持久化功能",
+        "呈现测试Agent针对正常操作、损坏JSON和重复编号的测试方法",
+        "分析并发写入导致数据损坏的风险和最小防护办法",
+        "由总结Agent分别保留需求、实现和测试三个独立产物",
+        "明确区分实际执行结果与未执行的测试计划",
+        "提供最终文件结构和运行命令"
+      ],
+      "requires_multi_agent": true,
+      "minimum_topology_agents": 4,
+      "context_required": false,
+      "context_status": "not_required",
+      "required_context_files": [],
+      "rubric_dimension_mode": "dynamic"
+    },
+    {
+      "schema_version": "1.3",
+      "task_id": "Q144",
+      "title": "证据驱动的库选型与原型流水线",
+      "prompt": "需求分析Agent先定义一个每天处理十万条事件的本地任务队列需求；资料查找Agent随后比较至少三个仍在维护的Python队列或调度库及其许可证；代码生成Agent只能依据前两阶段结果实现一个最小原型；测试Agent最后验证重试、失败持久化和进程重启恢复。总结Agent给出选型、原型、验证边界和不能确认的内容。",
+      "source": {
+        "kind": "imitated",
+        "file": "candidate_complex_topology_tasks_review.json",
+        "section": "人工审核新增的复杂拓扑任务",
+        "group": null
+      },
+      "split": null,
+      "labels": {
+        "task_type": "research_to_prototype_pipeline",
+        "complexity": "very_high",
+        "dependency": "sequential",
+        "project_direction": null,
+        "feedback_requirement": "verification"
+      },
+      "assets": [],
+      "evaluation_spec": "evaluation_specs/Q144.json",
+      "review_status": "reviewed",
+      "metadata": {
+        "design_intent": "non_t0_topology_discrimination",
+        "expected_topology_candidates": [
+          "T2"
+        ],
+        "topology_reason": "需求、检索、开发、测试和整合存在严格顺序依赖",
+        "required_elements_source": "data/task_required_elements_review.json",
+        "candidate_task_id": "C004",
+        "task_requirement_audit_version": "1.3",
+        "task_requirement_audit_basis": "human_organized_required_elements_with_dynamic_rubric_dimensions"
+      },
+      "required_answer_elements": [
+        "由需求分析Agent定义吞吐量、可靠性、部署方式和数据保留需求",
+        "由资料查找Agent比较至少三个仍在维护的Python队列或调度库",
+        "为每个候选库提供来源、维护状态、许可证和关键取舍依据",
+        "由代码生成Agent依据需求和检索结果实现最小可运行原型",
+        "由测试Agent对同一原型验证重试、失败持久化和进程重启恢复",
+        "提供原型源码、依赖安装命令、运行命令和实际测试结果",
+        "由总结Agent说明最终选型及其证据链",
+        "区分已验证能力、仅由文档支持的能力和无法确认的内容"
+      ],
+      "requires_multi_agent": true,
+      "minimum_topology_agents": 5,
+      "context_required": false,
+      "context_status": "not_required",
+      "required_context_files": [],
+      "rubric_dimension_mode": "dynamic"
+    },
+    {
+      "schema_version": "1.3",
+      "task_id": "Q145",
+      "title": "跨角色六周转岗学习计划",
+      "prompt": "一名只会基础JavaScript的前端开发者准备在六周内转向数据工程。知识分析Agent识别技能差距，资料查找Agent提供可访问的免费资源，学习规划Agent制定每周任务，测试Agent设计每周验收题，代码检查Agent检查最终项目是否能证明学习成果，最后由总结Agent整合成一份有退出条件和风险调整方案的计划。",
+      "source": {
+        "kind": "imitated",
+        "file": "candidate_complex_topology_tasks_review.json",
+        "section": "人工审核新增的复杂拓扑任务",
+        "group": null
+      },
+      "split": null,
+      "labels": {
+        "task_type": "multi_agent_learning_plan",
+        "complexity": "high",
+        "dependency": "coordinated",
+        "project_direction": null,
+        "feedback_requirement": "weekly_checkpoints"
+      },
+      "assets": [],
+      "evaluation_spec": "evaluation_specs/Q145.json",
+      "review_status": "reviewed",
+      "metadata": {
+        "design_intent": "failure_prone_and_non_t0",
+        "expected_topology_candidates": [
+          "T4"
+        ],
+        "topology_reason": "资源、计划、验收和项目证据需要中心协调并保持一致",
+        "required_elements_source": "data/task_required_elements_review.json",
+        "candidate_task_id": "C005",
+        "task_requirement_audit_version": "1.3",
+        "task_requirement_audit_basis": "human_organized_required_elements_with_dynamic_rubric_dimensions"
+      },
+      "required_answer_elements": [
+        "由知识分析Agent结合仅会基础JavaScript的背景分析数据工程技能差距",
+        "由资料查找Agent提供带网址、适用阶段和访问状态的免费学习资源",
+        "由学习规划Agent制定完整六周计划并给出每周时间预算和可检查产出",
+        "由测试Agent为每周设计可判定通过或失败的验收题",
+        "由代码检查Agent定义最终项目的检查标准和最低合格证据",
+        "由总结Agent保持技能差距、资源、周计划、验收和项目标准之间的对应关系",
+        "提供学习落后或资源不可访问时的调整方案",
+        "给出继续下一阶段和停止计划的明确条件"
+      ],
+      "requires_multi_agent": true,
+      "minimum_topology_agents": 5,
+      "context_required": false,
+      "context_status": "not_required",
+      "required_context_files": [],
+      "rubric_dimension_mode": "dynamic"
+    },
+    {
+      "schema_version": "1.3",
+      "task_id": "Q146",
+      "title": "兼容性迁移工具与回滚验证",
+      "prompt": "请让需求分析Agent定义一个把旧版YAML配置迁移到新版JSON配置的兼容规则，代码生成Agent实现migrate_config.py，测试Agent覆盖未知字段、类型变化、缺失默认值和重复迁移，代码检查Agent评审数据丢失与回滚风险。测试发现问题后必须修改同一源码并复测，最后整合迁移工具、兼容性矩阵、测试证据和回滚说明。",
+      "source": {
+        "kind": "imitated",
+        "file": "candidate_complex_topology_tasks_review.json",
+        "section": "人工审核新增的复杂拓扑任务",
+        "group": null
+      },
+      "split": null,
+      "labels": {
+        "task_type": "migration_feedback_loop",
+        "complexity": "very_high",
+        "dependency": "iterative",
+        "project_direction": null,
+        "feedback_requirement": "revision_retest_review"
+      },
+      "assets": [],
+      "evaluation_spec": "evaluation_specs/Q146.json",
+      "review_status": "reviewed",
+      "metadata": {
+        "design_intent": "failure_prone_and_non_t0",
+        "expected_topology_candidates": [
+          "T3",
+          "T4"
+        ],
+        "topology_reason": "实现、测试和独立评审需要多轮反馈，最终还需协调回滚边界",
+        "required_elements_source": "data/task_required_elements_review.json",
+        "candidate_task_id": "C006",
+        "task_requirement_audit_version": "1.3",
+        "task_requirement_audit_basis": "human_organized_required_elements_with_dynamic_rubric_dimensions"
+      },
+      "required_answer_elements": [
+        "由需求分析Agent定义旧YAML到新JSON的字段映射、默认值和类型转换规则",
+        "由代码生成Agent将完整迁移程序写入共享工作区的migrate_config.py",
+        "旧版 YAML 的未声明顶层字段必须拒绝迁移，明确报告字段名和错误，不生成新版输出，原输入保持不变；声明为兼容字段的合法字符串 x_extra 必须保留",
+        "由测试Agent对同一源码测试类型变化、缺失默认值、未知字段和重复迁移",
+        "由代码检查Agent评审数据丢失、幂等性和回滚风险",
+        "若测试或评审发现问题则修改同一migrate_config.py并复测",
+        "提供兼容性矩阵、运行命令、首次结果、修正记录和复测结果",
+        "提供不依赖原文件覆盖的回滚方案",
+        "最终整合并交付源码、兼容性矩阵、测试证据、回滚说明和完整可解析JSON输出示例"
+      ],
+      "requires_multi_agent": true,
+      "minimum_topology_agents": 4,
+      "context_required": false,
+      "context_status": "not_required",
+      "required_context_files": [],
+      "rubric_dimension_mode": "dynamic"
+    },
+    {
+      "schema_version": "1.3",
+      "task_id": "Q147",
+      "title": "配置规则验证器的对抗测试",
+      "prompt": "需求分析Agent定义一套服务配置规则，代码生成Agent实现validate_config.py，测试Agent设计正常、边界和恶意输入，代码检查Agent专门寻找绕过验证的方式。根据测试和评审反馈迭代同一个文件，直到复测无已知失败；如果仍有失败必须如实保留。最终输出机器可读的JSON验证结果。",
+      "source": {
+        "kind": "imitated",
+        "file": "candidate_complex_topology_tasks_review.json",
+        "section": "人工审核新增的复杂拓扑任务",
+        "group": null
+      },
+      "split": null,
+      "labels": {
+        "task_type": "adversarial_code_review",
+        "complexity": "high",
+        "dependency": "cyclic",
+        "project_direction": null,
+        "feedback_requirement": "revision_and_retest"
+      },
+      "assets": [],
+      "evaluation_spec": "evaluation_specs/Q147.json",
+      "review_status": "reviewed",
+      "metadata": {
+        "design_intent": "non_t0_topology_discrimination",
+        "expected_topology_candidates": [
+          "T3"
+        ],
+        "topology_reason": "开发、测试与评审需要稀疏双向迭代而非一次汇总",
+        "required_elements_source": "data/task_required_elements_review.json",
+        "candidate_task_id": "C007",
+        "task_requirement_audit_version": "1.3",
+        "task_requirement_audit_basis": "human_organized_required_elements_with_dynamic_rubric_dimensions"
+      },
+      "required_answer_elements": [
+        "由需求分析Agent定义必填字段、类型、取值范围、跨字段约束和错误格式",
+        "由代码生成Agent把完整实现写入共享工作区的validate_config.py",
+        "由测试Agent运行正常输入、边界输入、超大输入和类型混淆用例",
+        "由代码检查Agent提出至少三种绕过或误判风险并给出依据",
+        "按测试和评审反馈修改同一个validate_config.py",
+        "对修正版执行复测并保留仍未通过的用例",
+        "提供测试命令、实际输出和退出码",
+        "交付最终完整源码和可被标准解析器解析的JSON验证结果"
+      ],
+      "requires_multi_agent": true,
+      "minimum_topology_agents": 4,
+      "context_required": false,
+      "context_status": "not_required",
+      "required_context_files": [],
+      "rubric_dimension_mode": "dynamic"
+    },
+    {
+      "schema_version": "1.3",
+      "task_id": "Q148",
+      "title": "可复现实验执行器",
+      "prompt": "需求分析Agent定义一个可复现的命令行实验执行器需求，资料查找Agent核对随机种子、环境锁定和结果追踪的通用做法，代码生成Agent实现最小版本，测试Agent验证相同配置重复运行一致、配置变化可追踪、失败不会覆盖旧结果，代码检查Agent评审不可复现风险，最后由总结Agent整合为可运行项目和证据报告。",
+      "source": {
+        "kind": "imitated",
+        "file": "candidate_complex_topology_tasks_review.json",
+        "section": "人工审核新增的复杂拓扑任务",
+        "group": null
+      },
+      "split": null,
+      "labels": {
+        "task_type": "reproducible_experiment_system",
+        "complexity": "very_high",
+        "dependency": "coordinated",
+        "project_direction": null,
+        "feedback_requirement": "verification_and_review"
+      },
+      "assets": [],
+      "evaluation_spec": "evaluation_specs/Q148.json",
+      "review_status": "reviewed",
+      "metadata": {
+        "design_intent": "failure_prone_and_non_t0",
+        "expected_topology_candidates": [
+          "T4"
+        ],
+        "topology_reason": "需求、资料、实现、测试和风险评审需要中心协调及统一证据链",
+        "required_elements_source": "data/task_required_elements_review.json",
+        "candidate_task_id": "C008",
+        "task_requirement_audit_version": "1.3",
+        "task_requirement_audit_basis": "human_organized_required_elements_with_dynamic_rubric_dimensions"
+      },
+      "required_answer_elements": [
+        "由需求分析Agent定义配置输入、运行目录、结果标识和失败恢复要求",
+        "由资料查找Agent说明随机种子、依赖锁定和运行元数据记录的通用做法及依据",
+        "由代码生成Agent在共享工作区创建可独立运行的实验执行器源码",
+        "执行器记录配置摘要、随机种子、依赖信息、开始结束时间和结果路径",
+        "由测试Agent验证同配置重复运行、配置变化追踪和失败不覆盖旧结果",
+        "由代码检查Agent识别仍可能导致不可复现的风险",
+        "提供文件结构、安装命令、运行命令和实际测试结果",
+        "由总结Agent区分已经实测、仅由设计保证和仍无法保证的内容",
+        "生成包含运行标识、配置摘要、产物和验证状态的完整可解析JSON报告"
+      ],
+      "requires_multi_agent": true,
+      "minimum_topology_agents": 5,
+      "context_required": false,
+      "context_status": "not_required",
+      "required_context_files": [],
+      "rubric_dimension_mode": "dynamic"
+    }
+  ],
+  "requirement_reviews": [
+    {
+      "task_id": "Q141",
+      "candidate_task_id": "C001",
+      "task": "请设计并实现一个只读的Python故障诊断工具。环境诊断Agent检查解释器、环境变量和文件权限，依赖诊断Agent检查缺失包、版本冲突和导入链，代码诊断Agent检查语法、异常栈和明显逻辑错误；验证阶段使用内置的最小示例项目运行工具，最后由汇总Agent生成按置信度和修复优先级排序的JSON报告。所有Agent必须围绕同一个共享项目目录工作，工具不得修改被诊断项目。",
+      "proposed_required_answer_elements": [
+        "实现可独立运行的Python只读故障诊断工具",
+        "由环境诊断Agent检查解释器、环境变量和文件权限并给出诊断依据",
+        "由依赖诊断Agent检查缺失包、版本冲突和模块导入链并给出诊断依据",
+        "由代码诊断Agent检查语法错误、异常栈和明显逻辑错误并给出诊断依据",
+        "针对同一共享项目目录运行诊断工具并报告验证命令和实际结果",
+        "保证诊断过程不修改被诊断项目",
+        "提供内置最小示例项目和运行方式",
+        "由汇总Agent生成包含错误类型、证据、置信度、修复建议和优先级的完整可解析JSON报告",
+        "说明各Agent的真实产物、交接关系和最终整合结论"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q142",
+      "candidate_task_id": "C002",
+      "task": "让需求分析Agent定义一个CSV清洗程序的输入输出和边界条件，让代码生成Agent把实现写入clean_csv.py，让测试Agent针对缺失列、空值、重复行、非法日期和UTF-8中文数据运行测试。如果测试失败，代码生成Agent必须修改同一个clean_csv.py，测试Agent再对修正版复测。最终交付代码、测试命令、首次结果、修正说明和复测结果。",
+      "proposed_required_answer_elements": [
+        "呈现需求分析Agent定义的CSV输入格式、输出格式和边界条件",
+        "由代码生成Agent将完整实现写入共享工作区的clean_csv.py",
+        "由测试Agent对clean_csv.py测试缺失列、空值、重复行、非法日期和UTF-8中文数据",
+        "呈现首次测试命令、输入、实际结果和结论",
+        "若首次测试失败则按反馈修改同一个clean_csv.py",
+        "对修正版clean_csv.py执行复测并呈现实际结果",
+        "交付最终完整代码和可复制运行命令",
+        "区分首次版本、测试发现、修正内容和复测结论"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q143",
+      "candidate_task_id": "C003",
+      "task": "需求分析Agent、代码生成Agent和测试Agent分别独立给出一个待办事项命令行工具的需求边界、完整实现和测试方案，再由总结Agent整合。代码应支持新增、完成、列出和JSON持久化；测试必须覆盖损坏JSON、重复编号和并发写入风险。整合时不能删除三个Agent的具体产物，也不能声称尚未运行的测试已经通过。",
+      "proposed_required_answer_elements": [
+        "呈现需求分析Agent给出的功能边界、数据结构和异常条件",
+        "呈现代码生成Agent提供的可运行待办事项命令行工具",
+        "实现新增、完成、列出和JSON持久化功能",
+        "呈现测试Agent针对正常操作、损坏JSON和重复编号的测试方法",
+        "分析并发写入导致数据损坏的风险和最小防护办法",
+        "由总结Agent分别保留需求、实现和测试三个独立产物",
+        "明确区分实际执行结果与未执行的测试计划",
+        "提供最终文件结构和运行命令"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q144",
+      "candidate_task_id": "C004",
+      "task": "需求分析Agent先定义一个每天处理十万条事件的本地任务队列需求；资料查找Agent随后比较至少三个仍在维护的Python队列或调度库及其许可证；代码生成Agent只能依据前两阶段结果实现一个最小原型；测试Agent最后验证重试、失败持久化和进程重启恢复。总结Agent给出选型、原型、验证边界和不能确认的内容。",
+      "proposed_required_answer_elements": [
+        "由需求分析Agent定义吞吐量、可靠性、部署方式和数据保留需求",
+        "由资料查找Agent比较至少三个仍在维护的Python队列或调度库",
+        "为每个候选库提供来源、维护状态、许可证和关键取舍依据",
+        "由代码生成Agent依据需求和检索结果实现最小可运行原型",
+        "由测试Agent对同一原型验证重试、失败持久化和进程重启恢复",
+        "提供原型源码、依赖安装命令、运行命令和实际测试结果",
+        "由总结Agent说明最终选型及其证据链",
+        "区分已验证能力、仅由文档支持的能力和无法确认的内容"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q145",
+      "candidate_task_id": "C005",
+      "task": "一名只会基础JavaScript的前端开发者准备在六周内转向数据工程。知识分析Agent识别技能差距，资料查找Agent提供可访问的免费资源，学习规划Agent制定每周任务，测试Agent设计每周验收题，代码检查Agent检查最终项目是否能证明学习成果，最后由总结Agent整合成一份有退出条件和风险调整方案的计划。",
+      "proposed_required_answer_elements": [
+        "由知识分析Agent结合仅会基础JavaScript的背景分析数据工程技能差距",
+        "由资料查找Agent提供带网址、适用阶段和访问状态的免费学习资源",
+        "由学习规划Agent制定完整六周计划并给出每周时间预算和可检查产出",
+        "由测试Agent为每周设计可判定通过或失败的验收题",
+        "由代码检查Agent定义最终项目的检查标准和最低合格证据",
+        "由总结Agent保持技能差距、资源、周计划、验收和项目标准之间的对应关系",
+        "提供学习落后或资源不可访问时的调整方案",
+        "给出继续下一阶段和停止计划的明确条件"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q146",
+      "candidate_task_id": "C006",
+      "task": "请让需求分析Agent定义一个把旧版YAML配置迁移到新版JSON配置的兼容规则，代码生成Agent实现migrate_config.py，测试Agent覆盖未知字段、类型变化、缺失默认值和重复迁移，代码检查Agent评审数据丢失与回滚风险。测试发现问题后必须修改同一源码并复测，最后整合迁移工具、兼容性矩阵、测试证据和回滚说明。",
+      "proposed_required_answer_elements": [
+        "由需求分析Agent定义旧YAML到新JSON的字段映射、默认值和类型转换规则",
+        "由代码生成Agent将完整迁移程序写入共享工作区的migrate_config.py",
+        "旧版 YAML 的未声明顶层字段必须拒绝迁移，明确报告字段名和错误，不生成新版输出，原输入保持不变；声明为兼容字段的合法字符串 x_extra 必须保留",
+        "由测试Agent对同一源码测试类型变化、缺失默认值、未知字段和重复迁移",
+        "由代码检查Agent评审数据丢失、幂等性和回滚风险",
+        "若测试或评审发现问题则修改同一migrate_config.py并复测",
+        "提供兼容性矩阵、运行命令、首次结果、修正记录和复测结果",
+        "提供不依赖原文件覆盖的回滚方案",
+        "最终整合并交付源码、兼容性矩阵、测试证据、回滚说明和完整可解析JSON输出示例"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q147",
+      "candidate_task_id": "C007",
+      "task": "需求分析Agent定义一套服务配置规则，代码生成Agent实现validate_config.py，测试Agent设计正常、边界和恶意输入，代码检查Agent专门寻找绕过验证的方式。根据测试和评审反馈迭代同一个文件，直到复测无已知失败；如果仍有失败必须如实保留。最终输出机器可读的JSON验证结果。",
+      "proposed_required_answer_elements": [
+        "由需求分析Agent定义必填字段、类型、取值范围、跨字段约束和错误格式",
+        "由代码生成Agent把完整实现写入共享工作区的validate_config.py",
+        "由测试Agent运行正常输入、边界输入、超大输入和类型混淆用例",
+        "由代码检查Agent提出至少三种绕过或误判风险并给出依据",
+        "按测试和评审反馈修改同一个validate_config.py",
+        "对修正版执行复测并保留仍未通过的用例",
+        "提供测试命令、实际输出和退出码",
+        "交付最终完整源码和可被标准解析器解析的JSON验证结果"
+      ],
+      "review_status": "integrated"
+    },
+    {
+      "task_id": "Q148",
+      "candidate_task_id": "C008",
+      "task": "需求分析Agent定义一个可复现的命令行实验执行器需求，资料查找Agent核对随机种子、环境锁定和结果追踪的通用做法，代码生成Agent实现最小版本，测试Agent验证相同配置重复运行一致、配置变化可追踪、失败不会覆盖旧结果，代码检查Agent评审不可复现风险，最后由总结Agent整合为可运行项目和证据报告。",
+      "proposed_required_answer_elements": [
+        "由需求分析Agent定义配置输入、运行目录、结果标识和失败恢复要求",
+        "由资料查找Agent说明随机种子、依赖锁定和运行元数据记录的通用做法及依据",
+        "由代码生成Agent在共享工作区创建可独立运行的实验执行器源码",
+        "执行器记录配置摘要、随机种子、依赖信息、开始结束时间和结果路径",
+        "由测试Agent验证同配置重复运行、配置变化追踪和失败不覆盖旧结果",
+        "由代码检查Agent识别仍可能导致不可复现的风险",
+        "提供文件结构、安装命令、运行命令和实际测试结果",
+        "由总结Agent区分已经实测、仅由设计保证和仍无法保证的内容",
+        "生成包含运行标识、配置摘要、产物和验证状态的完整可解析JSON报告"
+      ],
+      "review_status": "integrated"
+    }
+  ]
+}

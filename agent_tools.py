@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -176,6 +177,148 @@ class ToolCallRecord:
     # 旧证据自然失效。非 run_python 工具保持为空。
     artifacts_before: tuple[dict[str, Any], ...] = ()
     artifacts_after: tuple[dict[str, Any], ...] = ()
+    # None denotes historical calls without runtime tracing. An empty tuple
+    # means the current tracer ran but no registered public entrypoint fired.
+    runtime_entrypoint_calls: tuple[dict[str, str], ...] | None = None
+    acceptance_observations: tuple[dict[str, Any], ...] = ()
+    script_error_type: str | None = None
+
+
+_ACCEPTANCE_CAPTURE = r"""
+import base64 as _aifd_base64
+import contextlib as _aifd_contextlib
+import io as _aifd_io
+
+_aifd_observations = []
+
+def _aifd_result_path(path):
+    candidate = pathlib.Path(path).resolve()
+    if _output_root not in candidate.parents:
+        raise ValueError("验收快照路径必须位于 deliverables 内")
+    return candidate
+
+def _aifd_read_result(path):
+    candidate = _aifd_result_path(path)
+    with candidate.open('rb') as stream:
+        content = stream.read(_aifd_file_limit + 1)
+    if len(content) > _aifd_file_limit:
+        raise ValueError("验收快照超过工具文件大小上限")
+    return content
+
+def _aifd_json_result(raw):
+    if len(raw) <= _aifd_file_limit:
+        try:
+            return _aifd_json.loads(raw)
+        except (ValueError, TypeError):
+            pass
+    return _aifd_missing
+
+_aifd_missing = object()
+
+def _aifd_select(document, pointer):
+    if not pointer:
+        return document
+    if not pointer.startswith('/'):
+        raise ValueError("验收来源使用 JSON Pointer")
+    for token in pointer[1:].split('/'):
+        key = token.replace('~1', '/').replace('~0', '~')
+        if isinstance(document, dict):
+            document = document.get(key, _aifd_missing)
+        elif isinstance(document, list) and key.isascii() and key.isdecimal() and len(key) <= 9:
+            index = int(key)
+            document = document[index] if index < len(document) else _aifd_missing
+        else:
+            return _aifd_missing
+    return document
+
+def _aifd_project_facts(business, sources, stdout, output_path):
+    if not isinstance(sources, dict) or len(sources) > 32:
+        raise ValueError("fact_sources 必须为不超过32项的映射")
+    paths = list(sources)
+    for path in paths:
+        if (not isinstance(path, str) or not all(path.split('.')) or path.split('.')[0] == 'exit_code'
+                or any(isinstance(other, str) and path.startswith(other + '.') for other in paths)):
+            raise ValueError("fact_sources 目标路径无效、重叠或试图覆盖真实退出码")
+    documents = {'stdout': _aifd_json_result(stdout)}
+    if output_path is not None:
+        documents['file_exists'] = output_path.is_file()
+        documents['file'] = (
+            _aifd_json_result(_aifd_read_result(output_path))
+            if documents['file_exists'] else _aifd_missing
+        )
+    missing = []
+    for path, selector in sources.items():
+        if not isinstance(selector, str):
+            raise ValueError("fact_sources 的来源必须是选择器字符串")
+        source, separator, pointer = selector.partition(':')
+        if not ((source in ('stdout', 'file') and separator) or selector == 'file_exists'):
+            raise ValueError("fact_sources 只接受 stdout:/...、file:/... 或 file_exists")
+        if source not in documents:
+            raise ValueError("file 和 file_exists 来源需要指定实际 output_file 路径")
+        value = _aifd_select(documents[source], pointer)
+        if value is _aifd_missing:
+            missing.append(path)
+            continue
+        parent = business
+        parts = path.split('.')
+        for name in parts[:-1]:
+            parent = parent.setdefault(name, {})
+        parent[parts[-1]] = value
+    document = documents.get('file', _aifd_missing)
+    if document is _aifd_missing:
+        document = documents['stdout']
+    return missing, document
+
+def _aifd_observe(entry, args=(), kwargs=None, *, before=None, after=None, output_file=None, fact_sources=None):
+    code = getattr(entry, '__code__', None)
+    target = _aifd_targets.get(os.path.normcase(os.path.abspath(code.co_filename)).casefold()) if code else None
+    if not target or code.co_name != target['entrypoint']:
+        raise ValueError("observe_acceptance 需要直接调用已登记源码的公开入口")
+    if len(_aifd_observations) >= 8 or len(before or {}) + len(after or {}) > 8:
+        raise ValueError("单次验收调用或快照过多")
+    output_path = _aifd_result_path(output_file) if fact_sources is not None and output_file is not None else None
+    snapshots = {key: _aifd_read_result(path) for key, path in (before or {}).items()}
+    stdout = _aifd_io.StringIO()
+    exited = False
+    with _aifd_contextlib.redirect_stdout(stdout):
+        try:
+            result = entry(*args, **(kwargs or {}))
+        except SystemExit as exc:
+            exited = True
+            result = 0 if exc.code is None else exc.code if isinstance(exc.code, int) else 1
+    for key, path in (after or {}).items():
+        if key in snapshots:
+            raise ValueError("验收快照标识不能重复")
+        snapshots[key] = _aifd_read_result(path)
+    cli = target['family'] == 'python_cli_v1'
+    if exited or cli:
+        business = {'exit_code': 0 if result is None else result}
+    else:
+        business = {'exit_code': 0}
+    observed_document = {}
+    if fact_sources is not None:
+        missing, document = _aifd_project_facts(business, fact_sources, stdout.getvalue(), output_path)
+        if missing:
+            sys.stdout.write("验收来源缺少字段：" + ', '.join(missing) + '\n')
+        if business['exit_code'] == 0 and isinstance(document, (dict, list)):
+            observed_document['executed_json'] = document
+    else:
+        raw = _aifd_read_result(output_file) if output_file is not None else stdout.getvalue()
+        if len(raw) <= _aifd_file_limit:
+            try:
+                if output_file is not None or cli or exited:
+                    business['output'] = _aifd_json.loads(raw)
+                else:
+                    business['output'] = _aifd_json.loads(_aifd_json.dumps(result, allow_nan=False))
+            except (ValueError, TypeError):
+                pass
+    _aifd_observations.append({
+        **target, 'facts': business, **observed_document,
+        'snapshots': {key: _aifd_base64.b64encode(value).decode('ascii') for key, value in snapshots.items()},
+    })
+    sys.stdout.write(stdout.getvalue())
+    return result
+"""
 
 
 class TransientNetworkError(RuntimeError):
@@ -283,6 +426,7 @@ class ToolRegistry:
         self._artifact_claims: dict[str, dict[str, Any]] = {}
         self._active_implementation_contract_sha256: str | None = None
         self._precontract_source_versions: set[tuple[str, str]] = set()
+        self.diagnostic_source: tuple[Path, str] | None = None
         # Formal files are assembled outside the visible delivery tree.  The
         # currently bound artifact remains byte-for-byte stable until the last
         # chunk passes every registration constraint and is atomically swapped
@@ -514,6 +658,26 @@ class ToolRegistry:
     @property
     def active_implementation_contract_sha256(self) -> str | None:
         return self._active_implementation_contract_sha256
+
+    def stage_diagnostic_source(self, filename: str, content: bytes) -> None:
+        spec = self._logical_deliverable_specs.get("primary_source") or {}
+        if (not self.active_implementation_contract_sha256 or self.diagnostic_source
+                or spec.get("kind") != "source_code" or spec.get("depends_on")):
+            raise ValueError("候选源码诊断需要已冻结契约和无组件依赖的主入口")
+        path = self._resolve_output_path(str(spec.get("explicit_path") or filename), label="候选源码")
+        if path.suffix.lower() != ".py" or self._is_sensitive_path(path):
+            raise ValueError("诊断主入口路径须为非敏感 Python 文件")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as handle:
+            handle.write(content)
+        self._validate_artifact_constraints("primary_source", path, spec)
+        self.diagnostic_source = path, hashlib.sha256(content).hexdigest()
+
+    def verify_diagnostic_source(self) -> None:
+        if self.diagnostic_source is not None:
+            path, expected = self.diagnostic_source
+            if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+                raise ValueError("诊断候选源码的字节已变化")
 
     @staticmethod
     def _is_temporary_artifact_path(relative: Path) -> bool:
@@ -765,6 +929,11 @@ class ToolRegistry:
         self._validate_artifact_constraints(logical_id, candidate, spec)
         normalized_path = relative.as_posix()
         candidate_sha256 = hashlib.sha256(candidate.read_bytes()).hexdigest()
+        if self.diagnostic_source is not None:
+            if logical_id == "primary_source" and (candidate, candidate_sha256) != self.diagnostic_source:
+                raise ValueError("诊断主入口必须登记导入的原始路径和哈希")
+            if logical_id != "primary_source" and candidate == self.diagnostic_source[0]:
+                raise ValueError("诊断源码只能登记为 primary_source")
         if (
             kind == "source_code"
             and self._active_implementation_contract_sha256
@@ -1116,6 +1285,10 @@ class ToolRegistry:
         if self._is_sensitive_path(candidate):
             raise PermissionError(f"拒绝写入敏感路径：{path_value}")
         normalized_logical_id = logical_id.strip()
+        if self.diagnostic_source is not None and (
+            candidate == self.diagnostic_source[0] or normalized_logical_id == "primary_source"
+        ):
+            raise PermissionError("诊断候选源码只读，请由原 owner 登记")
         if normalized_logical_id and (
             not finalize or normalized_logical_id in self._pending_formal_writes
         ):
@@ -1249,11 +1422,18 @@ class ToolRegistry:
             raise ValueError(
                 f"逻辑交付物 {logical_id} 已锁定到 {existing_claim.get('path')}，不得改绑"
             )
+        for other_id, other_spec in self._logical_deliverable_specs.items():
+            if other_id == logical_id:
+                continue
+            claimed = (self._artifact_claims.get(other_id) or {}).get("path")
+            staged = (self._pending_formal_writes.get(other_id) or {}).get("path")
+            declared = str(other_spec.get("explicit_path") or "").strip()
+            declared_path = self._resolve_output_path(declared, label="declared output") if declared else None
+            if candidate == declared_path or any(
+                str(path or "").casefold() == relative.casefold() for path in (claimed, staged)
+            ):
+                raise ValueError(f"正式产物路径 {relative} 已由 {other_id} 占用")
         pending = self._pending_formal_writes.get(logical_id)
-        if pending and str(pending.get("path") or "").casefold() != relative.casefold():
-            raise ValueError(
-                f"逻辑交付物 {logical_id} 已在暂存 {pending.get('path')}，不得混入其他路径"
-            )
         stable_caller_identity = self._stable_caller_identity(caller_scope)
         if pending and str(pending.get("caller_identity") or "") != stable_caller_identity:
             raise PermissionError("正式产物的待完成分块只能由开始暂存的同一Agent继续")
@@ -1261,6 +1441,16 @@ class ToolRegistry:
         staging_root = (self._output_root() / ".runtime" / "formal-staging").resolve()
         self._ensure_within(staging_root, self._output_root(), "正式产物暂存区")
         staging_root.mkdir(parents=True, exist_ok=True)
+        replaced_pending = None
+        if pending and str(pending.get("path") or "").casefold() != relative.casefold():
+            if existing_claim or requested_mode != "overwrite":
+                raise ValueError(
+                    f"逻辑交付物 {logical_id} 已在暂存 {pending.get('path')}；"
+                    "未正式登记时可由原 owner 用 mode=overwrite 在合法路径重新开始"
+                )
+            replaced_pending = Path(str(pending["staging_path"])).resolve()
+            self._ensure_within(replaced_pending, staging_root, "被替代的正式产物暂存")
+            pending = None
         if pending:
             staging_path = Path(str(pending["staging_path"]))
         else:
@@ -1329,6 +1519,8 @@ class ToolRegistry:
             "staging_path": str(staging_path),
             "caller_identity": stable_caller_identity,
         }
+        if replaced_pending is not None:
+            replaced_pending.unlink(missing_ok=True)
         staged_row = {
             "logical_id": logical_id,
             "path": relative,
@@ -1418,6 +1610,8 @@ class ToolRegistry:
         caller_scope: str | None,
     ) -> str:
         """Atomically apply one exact, owner-scoped replacement to a formal artifact."""
+        if self.diagnostic_source is not None and logical_id.strip() == "primary_source":
+            raise PermissionError("诊断候选源码只读")
 
         logical_id = logical_id.strip()
         if not old_text:
@@ -2285,6 +2479,9 @@ finally:
         cache_hit = False
         artifacts_before: tuple[dict[str, Any], ...] = ()
         artifacts_after: tuple[dict[str, Any], ...] = ()
+        runtime_entrypoint_calls: tuple[dict[str, str], ...] | None = None
+        acceptance_observations: tuple[dict[str, Any], ...] = ()
+        script_error_type: str | None = None
         try:
             if name == "list_task_assets":
                 output = self._list_task_assets()
@@ -2350,6 +2547,18 @@ finally:
                 )
                 if execution_error is not None:
                     raise execution_error
+                try:
+                    payload = json.loads(output)
+                    runtime_entrypoint_calls = tuple(
+                        dict(item)
+                        for item in payload.get("runtime_entrypoint_calls", ())
+                        if isinstance(item, Mapping)
+                    )
+                    acceptance_observations = tuple(payload.pop("acceptance_observations", ()))
+                    if acceptance_observations:
+                        output = json.dumps(payload, ensure_ascii=False, indent=2)
+                except (ValueError, TypeError):
+                    runtime_entrypoint_calls = None
                 changed_artifacts = self._record_artifact_provenance(caller_scope)
                 self._auto_register_unique_written_artifact(
                     changed_artifacts,
@@ -2391,6 +2600,18 @@ finally:
             rendered = self._truncate(output)
         except Exception as exc:
             ok = False
+            if name == "run_python":
+                try:
+                    payload = json.loads(str(exc))
+                    runtime_entrypoint_calls = tuple(
+                        dict(item)
+                        for item in payload.get("runtime_entrypoint_calls", ())
+                        if isinstance(item, Mapping)
+                    )
+                    acceptance_observations = tuple(payload.get("acceptance_observations", ()))
+                    script_error_type = payload.get("script_error_type")
+                except (ValueError, TypeError):
+                    pass
             if isinstance(exc, TransientNetworkError):
                 failure_kind = "transient_network"
                 attempt_count = exc.attempt_count
@@ -2411,6 +2632,9 @@ finally:
             cache_hit=cache_hit,
             artifacts_before=artifacts_before,
             artifacts_after=artifacts_after,
+            runtime_entrypoint_calls=runtime_entrypoint_calls,
+            acceptance_observations=acceptance_observations,
+            script_error_type=script_error_type,
         )
 
     def _run_network_with_retries(self, operation: Any, *args: Any) -> tuple[str, int]:
@@ -2704,6 +2928,8 @@ finally:
 import os, pathlib, sys
 _tool_root = pathlib.Path({str(temp_path)!r}).resolve()
 _output_root = pathlib.Path({str(output_root)!r}).resolve()
+_readonly_source = {str(self.diagnostic_source[0]) if self.diagnostic_source else None!r}
+_readonly_source = pathlib.Path(_readonly_source) if _readonly_source else None
 _python_root = pathlib.Path(sys.base_prefix).resolve()
 # ``-I`` intentionally removes the process working directory from sys.path.
 # Re-add only the already sandboxed trajectory root so delivered sibling modules
@@ -2730,19 +2956,19 @@ def _audit(event, args):
                     os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
                 )))
             )
-            if writing and _output_root not in (p, *p.parents):
+            if writing and (_output_root not in (p, *p.parents) or p == _readonly_source):
                 raise PermissionError('sandbox output must stay in deliverables: ' + str(p))
     if event in {'os.mkdir', 'os.remove', 'os.rmdir', 'os.unlink'} and args:
         target = args[0]
         if isinstance(target, (str, bytes, os.PathLike)):
             p = pathlib.Path(target).resolve()
-            if _output_root not in (p, *p.parents):
+            if _output_root not in (p, *p.parents) or (_readonly_source is not None and p in (_readonly_source, *_readonly_source.parents)):
                 raise PermissionError('sandbox mutation must stay in deliverables: ' + str(p))
     if event in {'os.rename', 'os.replace'} and len(args) >= 2:
         for target in args[:2]:
             if isinstance(target, (str, bytes, os.PathLike)):
                 p = pathlib.Path(target).resolve()
-                if _output_root not in (p, *p.parents):
+                if _output_root not in (p, *p.parents) or (_readonly_source is not None and p in (_readonly_source, *_readonly_source.parents)):
                     raise PermissionError('sandbox mutation must stay in deliverables: ' + str(p))
     if event in {'os.listdir', 'os.scandir'} and args:
         target = args[0]
@@ -2780,8 +3006,56 @@ os.walk = _safe_walk
             "TMP": str(runtime_root),
             "TEMP": str(runtime_root),
         }
+        traced_targets: dict[str, dict[str, str]] = {}
+        for binding in self.logical_artifact_bindings():
+            logical_id = str(binding.get("logical_id") or "")
+            spec = self._logical_deliverable_specs.get(logical_id) or {}
+            if spec.get("kind") != "source_code":
+                continue
+            public_contract = spec.get("public_contract")
+            entrypoint = (
+                str(public_contract.get("entrypoint") or "")
+                if isinstance(public_contract, Mapping) else ""
+            )
+            relative = str(binding.get("path") or "").replace("\\", "/")
+            if relative and entrypoint:
+                absolute = str((temp_path / relative).resolve()).casefold()
+                traced_targets[absolute] = {
+                    "path": relative, "entrypoint": entrypoint,
+                    "family": str(public_contract.get("family") or ""),
+                }
+        marker = "__AIFD_RUNTIME_" + secrets.token_hex(16) + "__"
+        trace_policy = (
+            "\nimport json as _aifd_json\n"
+            f"_aifd_targets = {traced_targets!r}\n"
+            f"_aifd_file_limit = {self.config.max_file_bytes!r}\n"
+            "_aifd_entry_names = {target['entrypoint'] for target in _aifd_targets.values()}\n"
+            "_aifd_calls = []\n"
+            "def _aifd_profile(frame, event, arg):\n"
+            "    if event == 'call' and frame.f_code.co_name in _aifd_entry_names:\n"
+            "        target = _aifd_targets.get(os.path.normcase(os.path.abspath(frame.f_code.co_filename)).casefold())\n"
+            "        if target and frame.f_code.co_name == target['entrypoint'] and len(_aifd_calls) < 64:\n"
+            "            _aifd_calls.append({'path': target['path'], 'entrypoint': target['entrypoint']})\n"
+            + _ACCEPTANCE_CAPTURE + "\nsys.setprofile(_aifd_profile)\n"
+            "_aifd_script_error_type = None\n"
+            "try:\n"
+            f"    exec(compile({code!r}, '<agent_validation>', 'exec'), "
+            "{'__name__': '__main__', 'observe_acceptance': _aifd_observe})\n"
+            "except BaseException as exc:\n"
+            "    _aifd_script_error_type = type(exc).__name__\n"
+            "    if isinstance(exc, ModuleNotFoundError) and exc.name == 'observe_acceptance':\n"
+            "        _aifd_origin = exc.__traceback__\n"
+            "        while _aifd_origin.tb_next is not None:\n"
+            "            _aifd_origin = _aifd_origin.tb_next\n"
+            "        if _aifd_origin.tb_frame.f_code.co_filename == '<agent_validation>':\n"
+            "            sys.stderr.write('工具已注入 observe_acceptance；删除误导入，直接调用 observe_acceptance(...)。\\n')\n"
+            "    raise\n"
+            "finally:\n"
+            "    sys.setprofile(None)\n"
+            f"    sys.stderr.write({marker!r} + _aifd_json.dumps([_aifd_calls, _aifd_observations, _aifd_script_error_type]) + '\\n')\n"
+        )
         completed = subprocess.run(
-            [sys.executable, "-I", "-c", policy + "\n" + code],
+            [sys.executable, "-I", "-c", policy + trace_policy],
             input=stdin,
             text=True,
             encoding="utf-8",
@@ -2792,11 +3066,29 @@ os.walk = _safe_walk
             timeout=self.config.python_timeout,
             shell=False,
         )
+        stderr, separator, evidence_suffix = completed.stderr.rpartition(marker)
+        if separator:
+            evidence_line, _, trailing_stderr = evidence_suffix.partition("\n")
+            try:
+                runtime_calls, observations, script_error_type = json.loads(evidence_line)
+            except ValueError:
+                runtime_calls = []
+                observations = []
+                script_error_type = None
+            stderr += trailing_stderr
+        else:
+            stderr = completed.stderr
+            runtime_calls = []
+            observations = []
+            script_error_type = None
         rendered = json.dumps(
             {
                 "exit_code": completed.returncode,
                 "stdout": completed.stdout,
-                "stderr": completed.stderr,
+                "stderr": stderr,
+                "runtime_entrypoint_calls": runtime_calls,
+                "acceptance_observations": observations,
+                "script_error_type": script_error_type,
                 "workspace_files": [
                     item["path"] for item in self.trajectory_artifacts()
                 ],
@@ -3019,6 +3311,7 @@ class ToolRegistryView:
         formal_artifacts_only: bool = False,
         run_python_validator: Callable[[str], str | None] | None = None,
         tool_call_validator: Callable[[str, Mapping[str, Any]], str | None] | None = None,
+        runtime_required_paths: Sequence[str] = (),
     ) -> None:
         self.registry = registry
         self.allowed_names = frozenset(allowed_names)
@@ -3027,6 +3320,7 @@ class ToolRegistryView:
         self.formal_artifacts_only = formal_artifacts_only
         self.run_python_validator = run_python_validator
         self.tool_call_validator = tool_call_validator
+        self.runtime_required_paths = tuple(runtime_required_paths)
 
     @property
     def config(self) -> ToolConfig:
@@ -3069,6 +3363,7 @@ class ToolRegistryView:
         formal_artifacts_only: bool = False,
         run_python_validator: Callable[[str], str | None] | None = None,
         tool_call_validator: Callable[[str, Mapping[str, Any]], str | None] | None = None,
+        runtime_required_paths: Sequence[str] = (),
     ) -> "ToolRegistryView | None":
         selected = tuple(
             name for name in allowed_names if name in self.allowed_names
@@ -3083,6 +3378,7 @@ class ToolRegistryView:
             formal_artifacts_only=formal_artifacts_only,
             run_python_validator=run_python_validator,
             tool_call_validator=tool_call_validator,
+            runtime_required_paths=runtime_required_paths,
         )
 
     async def execute(self, name: str, arguments: Mapping[str, Any]) -> ToolCallRecord:
@@ -3144,6 +3440,23 @@ class ToolRegistryView:
             effective_arguments,
             caller_scope=self.scope_label,
         )
+        if name == "run_python" and execution.ok and self.runtime_required_paths:
+            observed = {
+                str(item.get("path") or "").replace("\\", "/")
+                for item in execution.runtime_entrypoint_calls or ()
+            }
+            missing = tuple(
+                path for path in self.runtime_required_paths
+                if path.replace("\\", "/") not in observed
+            )
+            if missing:
+                return replace(
+                    execution,
+                    ok=False,
+                    failure_kind="evidence_validation",
+                    output=("运行后证据门禁：脚本未实际调用当前正式源码的公开入口："
+                            + ", ".join(missing)),
+                )
         if (
             name == "run_python"
             and self.run_python_validator is not None

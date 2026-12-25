@@ -2,9 +2,9 @@
   "schema_version": "1.0",
   "status": "human_reviewed",
   "purpose": "模拟当前高失败率任务与应选择非T0拓扑的复杂任务，用于后续拓扑选择和稳定性交叉验证",
-  "integration_status": "integrated_into_tasks_jsonl",
+  "integration_status": "detached_pending_task_revision",
   "notes": [
-    "本文件保留C001-C008候选编号作为人工审核记录；正式实验从data/tasks.jsonl读取对应的Q141-Q148。",
+    "本文件保留C001-C008候选编号作为历史人工审核记录；对应的Q141-Q148已移至data/tasks_q141_q148_pending.json，待修订。",
     "每题沿用tasks.jsonl的任务字段结构，并额外在metadata中记录设计意图和预期候选拓扑。",
     "预期拓扑只用于人工检查题目是否具有区分度，不作为正式评价时的强制答案。",
     "必答项按可独立审核的语义拆分，数量不限制为五个。"
@@ -287,7 +287,7 @@
       "required_answer_elements": [
         "由需求分析Agent定义旧YAML到新JSON的字段映射、默认值和类型转换规则",
         "由代码生成Agent将完整迁移程序写入共享工作区的migrate_config.py",
-        "迁移程序保留未知字段或明确报告无法迁移字段",
+        "旧版 YAML 的未声明顶层字段必须拒绝迁移，明确报告字段名和错误，不生成新版输出，原输入保持不变；声明为兼容字段的合法字符串 x_extra 必须保留",
         "由测试Agent对同一源码测试类型变化、缺失默认值、未知字段和重复迁移",
         "由代码检查Agent评审数据丢失、幂等性和回滚风险",
         "若测试或评审发现问题则修改同一migrate_config.py并复测",

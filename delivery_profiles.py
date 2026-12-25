@@ -13,12 +13,15 @@ import re
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from context_preload import PreloadedContextBundle, render_preloaded_context
 from policy_registry import (
+    ARTIFACT_OUTPUT_DIRECTORY,
     DELIVERY_PROFILE_POLICY_VERSION,
     FINAL_ANSWER_INLINE_SOURCE_MAX_CHARS,
 )
 from implementation_contract import (
     IMPLEMENTATION_CONTRACT_LOGICAL_ID,
+    IMPLEMENTATION_CONTRACT_MAX_CHARS,
     IMPLEMENTATION_CONTRACT_PATH,
     IMPLEMENTATION_CONTRACT_POLICY_VERSION,
 )
@@ -289,7 +292,7 @@ def resolve_logical_deliverables(
                     "implementation_contract/"
                     + IMPLEMENTATION_CONTRACT_POLICY_VERSION
                 ),
-                "size_budget_chars": 12000,
+                "size_budget_chars": IMPLEMENTATION_CONTRACT_MAX_CHARS,
             }
         )
 
@@ -516,6 +519,56 @@ def delivery_contract_text(task: Mapping[str, Any]) -> str:
     return "题型交付契约（由题干与人工审核必答项自动解析）：\n" + "\n".join(
         f"- {rule}" for rule in rules
     )
+
+
+def task_requires_feedback_loop(task: Mapping[str, Any]) -> bool:
+    """Return whether the audited task explicitly requires a feedback/revision loop."""
+    return "feedback_revision_loop" in resolve_delivery_profiles(task)
+
+
+def task_execution_prompt(
+    task: Mapping[str, Any],
+    preloaded_context: PreloadedContextBundle | None = None,
+) -> str:
+    """Add audited requirements without inventing per-task role assignments."""
+
+    elements = [
+        str(item).strip()
+        for item in task.get("required_answer_elements", [])
+        if str(item).strip()
+    ]
+    sections = [str(task["prompt"]).strip()]
+    if elements:
+        checklist = "\n".join(
+            f"{index}. {element}" for index, element in enumerate(elements, start=1)
+        )
+        sections.append(
+            "以下是经过人工审核的最终回答必须覆盖项。各角色应围绕自身职责提供可供"
+            f"最终整合的实际内容：\n{checklist}"
+        )
+    if bool(task.get("requires_multi_agent", False)):
+        sections.append(
+            "这是一个真实多 Agent 协作任务。不同功能必须由拓扑中实际运行的不同 Agent "
+            "分别产出；允许整合角色汇总，但不得把单个 Agent 的输出伪装成多人协作。"
+        )
+    if task_requires_feedback_loop(task):
+        sections.append(
+            "本任务要求真实反馈闭环：先给出初始产物，由测试/评审角色检查并列出具体"
+            "发现，再由负责实现的角色依据反馈修正，最后对修正版复测并报告结论。"
+        )
+    contract = delivery_contract_text(task)
+    if contract:
+        sections.append(contract)
+    if preloaded_context is not None:
+        rendered_context = render_preloaded_context(preloaded_context)
+        if rendered_context:
+            sections.append(rendered_context)
+    sections.append(
+        f"权威文件边界：`{ARTIFACT_OUTPUT_DIRECTORY}/` 是本次运行唯一可写输出目录。"
+        "data/、context:// 和所有任务输入严格只读；任何源码、JSON、配置、说明、夹具或临时输出"
+        f"都必须位于 `{ARTIFACT_OUTPUT_DIRECTORY}/`。入口及返回类型仍必须遵守前述交付契约。"
+    )
+    return "\n\n".join(sections)
 
 
 def _code_blocks(answer: str) -> list[tuple[str, str]]:
@@ -776,7 +829,8 @@ def feedback_delivery_state(
         evidence_text,
     )
     stages = {
-        "initial": bool(re.search(r"初始|初版|第一版|版本\s*A", evidence_text, re.I)),
+        "initial": bool(re.search(r"初始|初版|第一版|版本\s*A", evidence_text, re.I))
+        or _registered_diagnostic_initial_source(report),
         "first_test": bool(
             re.search(
                 r"首次(?:测试|执行|运行|检查|验证)|首测|初测|测试发现|测试结果|"
@@ -843,6 +897,42 @@ def feedback_delivery_state(
         "status": status,
         "complete": complete,
     }
+
+
+def _registered_diagnostic_initial_source(report: Mapping[str, Any] | None) -> bool:
+    """A read-only diagnostic starts from its registered, hash-bound input."""
+    report = report or {}
+    if report.get("topology_id") != "T3" or report.get("diagnostic_replay_enabled") is not True:
+        return False
+    candidate = report.get("diagnostic_source")
+    if not isinstance(candidate, Mapping) or not candidate.get("sha256"):
+        return False
+    primary = next((
+        item for item in report.get("logical_artifact_bindings", ())
+        if isinstance(item, Mapping) and item.get("logical_id") == "primary_source"
+        and item.get("valid") is True and item.get("sha256") == candidate["sha256"]
+    ), None)
+    if primary is None:
+        return False
+    owner_ids = {
+        row.get("agent_id") for row in report.get("functional_alias_assignments", ())
+        if isinstance(row, Mapping) and row.get("alias_key") == primary.get("owner")
+    }
+    for step in report.get("trace", ()):
+        if not isinstance(step, Mapping) or step.get("agent_id") not in owner_ids:
+            continue
+        for call in step.get("tool_calls", ()):
+            if not isinstance(call, Mapping) or call.get("name") != "register_artifact" or call.get("ok") is not True:
+                continue
+            try:
+                receipt = json.loads(call.get("output", ""))
+            except (TypeError, ValueError):
+                continue
+            if isinstance(receipt, Mapping) and all(
+                receipt.get(key) == primary.get(key) for key in ("logical_id", "path", "sha256")
+            ):
+                return True
+    return False
 
 
 def build_delivery_manifest(
@@ -1072,6 +1162,10 @@ def validate_final_delivery(
             & {"executable_code", "shared_code_artifact", "software_project_delivery"}
         )
         and report.get("artifact_execution_evidence_passed") is False
+        and (
+            report.get("artifact_execution_evidence_missing_agent_ids")
+            or report.get("logical_artifact_registration_passed") is not False
+        )
     ):
         owners = report.get("artifact_execution_evidence_missing_agent_ids", [])
         suffix = "：" + "、".join(str(value) for value in owners) if owners else ""
@@ -1085,10 +1179,13 @@ def validate_final_delivery(
             for value in report.get("machine_report_validation_issues", [])
             if str(value).strip()
         )
-        issues.append(
-            "机器可读报告存在自报阻断状态或无法由真实轨迹支持的执行声明"
-            + ("：" + detail if detail else "")
-        )
+        if report.get("machine_report_validation_issues") == ["机器可读报告未正式登记"]:
+            issues.append("机器可读报告未正式登记")
+        else:
+            issues.append(
+                "机器可读报告存在自报阻断状态或无法由真实轨迹支持的执行声明"
+                + ("：" + detail if detail else "")
+            )
     if (
         isinstance(report, Mapping)
         and report.get("implementation_contract_required") is True
@@ -1171,23 +1268,31 @@ def validate_final_delivery(
         evidence_canonical = str(
             evidence.get("canonical_json") or ""
         ) if isinstance(evidence, Mapping) else ""
+        evidence_bound = bool(
+            evidence_canonical
+            and evidence.get("source_path")
+            and evidence.get("source_sha256")
+            and any(
+                isinstance(binding, Mapping)
+                and binding.get("logical_id") == "primary_source"
+                and binding.get("valid") is True
+                and str(binding.get("path") or "").replace("\\", "/") == evidence["source_path"]
+                and binding.get("sha256") == evidence["source_sha256"]
+                for binding in report.get("logical_artifact_bindings", ())
+            )
+        )
         if not parsed_blocks:
             if _has_json_fence(answer):
                 issues.append("实际JSON输出示例不能被标准JSON解析器解析")
             else:
                 issues.append("实际JSON输出示例缺少完整可解析JSON代码块")
-        elif not evidence_canonical:
+        elif not evidence_bound:
             issues.append("实际JSON输出示例缺少当前源码哈希绑定的权威JSON执行证据")
         elif any(
             _canonical_json(value) != evidence_canonical
             for value in parsed_blocks
         ):
             issues.append("最终答案JSON与当前源码哈希的真实执行JSON不一致")
-        if not (
-            isinstance(report, Mapping)
-            and report.get("artifact_execution_evidence_passed") is True
-        ):
-            issues.append("实际JSON输出示例缺少已登记源码的成功执行证据")
     return issues
 
 

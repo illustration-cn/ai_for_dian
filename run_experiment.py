@@ -10,6 +10,7 @@
 """
 
 from __future__ import annotations
+from requirement_policy import quality_assessment, REQUIREMENT_PRIORITY_VERSION
 
 import argparse
 import asyncio
@@ -65,9 +66,7 @@ from functional_aliases import (  # noqa: E402
 from handoff_policy import HANDOFF_POLICY_VERSION  # noqa: E402
 from context_preload import (  # noqa: E402
     CONTEXT_PRELOAD_POLICY_VERSION,
-    PreloadedContextBundle,
     preload_task_context,
-    render_preloaded_context,
 )
 from delivery_profiles import (  # noqa: E402
     DELIVERY_PROFILE_POLICY_VERSION,
@@ -78,10 +77,13 @@ from delivery_profiles import (  # noqa: E402
     resolve_delivery_profiles,
     resolve_logical_deliverables,
     source_artifact_contents,
+    task_execution_prompt,
+    task_requires_feedback_loop,
     validate_final_delivery,
 )
 from run_agent_network import (  # noqa: E402
     AgentNetworkRunner,
+    _build_executed_json_evidence,
     OpenAICompatibleClient,
     load_environment,
     load_team_info,
@@ -170,144 +172,6 @@ def _valid_json_fenced_sections(answer: str) -> tuple[str, ...]:
             continue
         sections.append(f"```json\n{body.rstrip()}\n```")
     return tuple(sections)
-
-
-def _json_objects_in_text(text: str) -> tuple[dict[str, Any] | list[Any], ...]:
-    """Extract complete JSON objects/arrays embedded in ordinary stdout."""
-
-    decoder = json.JSONDecoder()
-    found: list[dict[str, Any] | list[Any]] = []
-    seen: set[str] = set()
-    for index, character in enumerate(text):
-        if character not in "[{":
-            continue
-        try:
-            value, _ = decoder.raw_decode(text, index)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(value, (dict, list)):
-            continue
-        canonical = json.dumps(
-            value,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        )
-        if canonical in seen:
-            continue
-        seen.add(canonical)
-        found.append(value)
-    return tuple(found)
-
-
-def _build_executed_json_evidence(
-    report: Mapping[str, Any],
-) -> dict[str, Any] | None:
-    """Bind one actual JSON stdout value to a current-source behavioral run."""
-
-    primary = next(
-        (
-            item
-            for item in report.get("logical_artifact_bindings", [])
-            if isinstance(item, Mapping)
-            and item.get("logical_id") == "primary_source"
-            and item.get("valid") is True
-        ),
-        None,
-    )
-    if not isinstance(primary, Mapping):
-        return None
-    source_path = str(primary.get("path") or "").replace("\\", "/")
-    source_hash = str(primary.get("sha256") or "")
-    source_name = Path(source_path).name
-    assignments = [
-        item
-        for item in report.get("functional_alias_assignments", [])
-        if isinstance(item, Mapping) and item.get("agent_id")
-    ]
-    tester_ids = {
-        str(item.get("agent_id"))
-        for item in assignments
-        if str(item.get("alias_key") or "") == "testing"
-    }
-    owner_ids = {
-        str(item.get("agent_id"))
-        for item in assignments
-        if str(item.get("alias_key") or "") == str(primary.get("owner") or "")
-    }
-    candidates: list[dict[str, Any]] = []
-    for trace_index, output in enumerate(report.get("trace", [])):
-        if not isinstance(output, Mapping):
-            continue
-        agent_id = str(output.get("agent_id") or "")
-        if (tester_ids or owner_ids) and agent_id not in tester_ids | owner_ids:
-            continue
-        for call_index, call in enumerate(output.get("tool_calls", [])):
-            if (
-                not isinstance(call, Mapping)
-                or call.get("name") != "run_python"
-                or call.get("ok") is not True
-            ):
-                continue
-            arguments = call.get("arguments")
-            code = str(arguments.get("code") or "") if isinstance(arguments, Mapping) else ""
-            normalized_code = code.replace("\\", "/")
-            if source_path not in normalized_code and source_name not in normalized_code:
-                continue
-            if not AgentNetworkRunner._python_code_exercises_business_behavior(
-                code,
-                (source_path,),
-            ):
-                continue
-            current_hash_seen = any(
-                isinstance(item, Mapping)
-                and str(item.get("path") or "").replace("\\", "/") == source_path
-                and str(item.get("sha256") or "") == source_hash
-                for item in call.get("artifacts_after", [])
-            )
-            if not current_hash_seen:
-                continue
-            try:
-                payload = json.loads(str(call.get("output") or ""))
-            except (json.JSONDecodeError, TypeError):
-                continue
-            if not isinstance(payload, Mapping) or int(payload.get("exit_code", 1)) != 0:
-                continue
-            values = _json_objects_in_text(str(payload.get("stdout") or ""))
-            if not values:
-                continue
-            value = max(
-                values,
-                key=lambda item: len(json.dumps(item, ensure_ascii=False)),
-            )
-            canonical = json.dumps(
-                value,
-                ensure_ascii=False,
-                sort_keys=True,
-                separators=(",", ":"),
-            )
-            candidates.append(
-                {
-                    "source_path": source_path,
-                    "source_sha256": source_hash,
-                    "agent_id": agent_id,
-                    "agent_role": output.get("role"),
-                    "trace_index": trace_index,
-                    "tool_call_index": call_index,
-                    "canonical_json": canonical,
-                    "canonical_sha256": hashlib.sha256(
-                        canonical.encode("utf-8")
-                    ).hexdigest(),
-                    "json_value": value,
-                }
-            )
-    tester_candidates = [
-        item for item in candidates if str(item.get("agent_id")) in tester_ids
-    ]
-    pool = tester_candidates or [
-        item for item in candidates if str(item.get("agent_id")) in owner_ids
-    ]
-    return dict(pool[-1]) if pool else None
 
 
 def _executed_json_fenced_sections(
@@ -602,11 +466,6 @@ _FEEDBACK_LOOP_PATTERNS = (
 )
 
 
-def task_requires_feedback_loop(task: Mapping[str, Any]) -> bool:
-    """Return whether the audited task explicitly requires a feedback/revision loop."""
-    return "feedback_revision_loop" in resolve_delivery_profiles(task)
-
-
 def effective_rounds_for_task(task: Mapping[str, Any], requested_rounds: int) -> int:
     """Reserve implementation, first-test/revision, and retest phases for feedback tasks."""
 
@@ -814,51 +673,6 @@ def _append_artifact_appendix(answer: str, manifest: Mapping[str, Any]) -> str:
             f"SHA-256 `{artifact.get('sha256')}`）"
         )
     return answer.rstrip() + "\n\n" + "\n".join(lines)
-
-
-def task_execution_prompt(
-    task: Mapping[str, Any],
-    preloaded_context: PreloadedContextBundle | None = None,
-) -> str:
-    """Add audited requirements without inventing per-task role assignments."""
-
-    elements = [
-        str(item).strip()
-        for item in task.get("required_answer_elements", [])
-        if str(item).strip()
-    ]
-    sections = [str(task["prompt"]).strip()]
-    if elements:
-        checklist = "\n".join(
-            f"{index}. {element}" for index, element in enumerate(elements, start=1)
-        )
-        sections.append(
-            "以下是经过人工审核的最终回答必须覆盖项。各角色应围绕自身职责提供可供"
-            f"最终整合的实际内容：\n{checklist}"
-        )
-    if bool(task.get("requires_multi_agent", False)):
-        sections.append(
-            "这是一个真实多 Agent 协作任务。不同功能必须由拓扑中实际运行的不同 Agent "
-            "分别产出；允许整合角色汇总，但不得把单个 Agent 的输出伪装成多人协作。"
-        )
-    if task_requires_feedback_loop(task):
-        sections.append(
-            "本任务要求真实反馈闭环：先给出初始产物，由测试/评审角色检查并列出具体"
-            "发现，再由负责实现的角色依据反馈修正，最后对修正版复测并报告结论。"
-        )
-    contract = delivery_contract_text(task)
-    if contract:
-        sections.append(contract)
-    if preloaded_context is not None:
-        rendered_context = render_preloaded_context(preloaded_context)
-        if rendered_context:
-            sections.append(rendered_context)
-    sections.append(
-        f"权威文件边界：`{ARTIFACT_OUTPUT_DIRECTORY}/` 是本次运行唯一可写输出目录。"
-        "data/、context:// 和所有任务输入严格只读；任何源码、JSON、配置、说明、夹具或临时输出"
-        f"都必须位于 `{ARTIFACT_OUTPUT_DIRECTORY}/`。入口及返回类型仍必须遵守前述交付契约。"
-    )
-    return "\n\n".join(sections)
 
 
 def final_answer_from_report(report: Mapping[str, Any]) -> str:
@@ -1548,6 +1362,7 @@ def report_to_trajectory(
                 "functional_alias_policy_version"
             ),
             "handoff_policy_version": report.get("handoff_policy_version"),
+            "contract_quality": report.get("contract_quality"),
             "functional_alias_required": bool(
                 report.get("functional_alias_required", False)
             ),
@@ -1918,6 +1733,9 @@ async def run_one(
     model_client: OpenAICompatibleClient,
     tool_registry: ToolRegistry | None = None,
     trajectory_workspace: Path | None = None,
+    reviewed_contract: tuple[dict[str, Any], dict[str, Any]] | None = None,
+    diagnostic_source: tuple[bytes, dict[str, str]] | None = None,
+    diagnostic_replay: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """执行一个任务-拓扑组合并返回可序列化报告。"""
 
@@ -2058,8 +1876,19 @@ async def run_one(
             tool_registry=run_tool_registry,
             functional_alias_plan=functional_alias_plan,
             delivery_profiles=profiles,
+            staged_contract_generation=reviewed_contract is None,
         )
         try:
+            if reviewed_contract is not None:
+                payload, evidence = reviewed_contract
+                runner.install_reviewed_contract(task_execution_prompt(task, preloaded_context), payload, evidence["sha256"])
+            if diagnostic_source is not None:
+                if run_tool_registry is None:
+                    raise ValueError("候选源码诊断需要实际工具工作区")
+                content, source_info = diagnostic_source
+                run_tool_registry.stage_diagnostic_source(source_info["filename"], content)
+            if diagnostic_replay is not None:
+                runner.install_diagnostic_replay(diagnostic_replay)
             report = await runner.run(
                 task_execution_prompt(task, preloaded_context),
                 max_rounds=rounds,
@@ -2080,6 +1909,9 @@ async def run_one(
                         "error_type": type(exc).__name__,
                         "error": str(exc),
                         "trace": [asdict(item) for item in runner.trace],
+                        "contract_repair_history": runner.contract_repair_history,
+                        "reviewed_contract": reviewed_contract[1] if reviewed_contract else None,
+                        **({"diagnostic_source": diagnostic_source[1]} if diagnostic_source else {}),
                     },
                 )
                 write_json_atomic(
@@ -2099,6 +1931,12 @@ async def run_one(
             raise
         candidate = report.to_dict()
         candidate["policy_snapshot"] = ACTIVE_POLICY.payload()
+        if reviewed_contract is not None:
+            candidate["reviewed_contract"] = reviewed_contract[1]
+        if diagnostic_source is not None:
+            candidate["diagnostic_source"] = diagnostic_source[1]
+        if diagnostic_replay is not None:
+            candidate["diagnostic_replay_enabled"] = True
         candidate["policy_fingerprint"] = ACTIVE_POLICY.fingerprint
         candidate["execution_plan_preflight"] = execution_plan_preflight
         candidate["context_preload"] = preloaded_context.evidence()
@@ -2826,6 +2664,7 @@ async def evaluate_task(
                 passed,
                 task_context=task_context,
                 trajectory=trajectory_by_id[evaluation.trajectory_id],
+                threshold=quality_threshold,
             )
         )
         minimum_dimension_score, dimension_gate_passed = (
@@ -2918,6 +2757,7 @@ async def evaluate_task_incremental(
             passed,
             task_context=task_to_description(task).context,
             trajectory=trajectory_by_id[evaluation.trajectory_id],
+            threshold=args.min_score,
         )
         minimum_dimension_score, dimension_gate_passed = final_answer_dimension_gate(
             evaluation.metadata.get("final_answer_dimension_scores"),
@@ -3161,12 +3001,23 @@ def apply_task_policy_qualification(
     *,
     task_context: Mapping[str, Any],
     trajectory: Mapping[str, Any] | Trajectory,
+    threshold: float = 4.0,
 ) -> tuple[float | None, bool, dict[str, Any]]:
     """Hard-fail policy violations and expose a zero adjusted qualification score."""
 
     policy_passed, policy_metadata = task_policy_gate(task_context, trajectory)
     if policy_passed:
-        return score, passed, policy_metadata
+        metadata = trajectory.metadata if isinstance(trajectory, Trajectory) else trajectory.get("metadata", {})
+        quality = metadata.get("contract_quality") or {}
+        if quality.get("policy_version") == REQUIREMENT_PRIORITY_VERSION:
+            assessment = quality_assessment(quality.get("findings", []))
+            deduction = assessment["deduction"]
+        else:
+            assessment, deduction = None, 0.0
+        adjusted = round(max(0.0, score - deduction), 10) if score is not None and deduction else score
+        policy_metadata.update(pre_quality_qualification_score=score, contract_quality_deduction=deduction,
+                               contract_quality_assessment=assessment)
+        return adjusted, passed and (adjusted is not None and adjusted >= threshold), policy_metadata
     policy_metadata["pre_policy_qualification_score"] = score
     policy_metadata["qualification_penalty_score"] = 0.0
     return (0.0 if score is not None else None), False, policy_metadata
@@ -3220,6 +3071,7 @@ def adaptive_observations(
             passed,
             task_context=run.task.context,
             trajectory=trajectory,
+            threshold=threshold,
         )
         policy_penalties = tuple(
             str(value)
@@ -3867,6 +3719,7 @@ def write_summary(
                     passed,
                     task_context=run.get("task", {}).get("context", {}),
                     trajectory=trajectory,
+                    threshold=quality_threshold,
                 )
             )
             minimum_dimension_score, dimension_gate_passed = (
@@ -3901,6 +3754,9 @@ def write_summary(
                     ),
                     "final_answer_dimension_gate_passed": dimension_gate_passed,
                     "passed": passed,
+                    "pre_quality_qualification_score": policy_metadata.get("pre_quality_qualification_score", ""),
+                    "contract_quality_deduction": policy_metadata.get("contract_quality_deduction", 0),
+                    "contract_quality_assessment": json.dumps(policy_metadata.get("contract_quality_assessment"), ensure_ascii=False),
                     "topology_requirement_passed": policy_metadata.get(
                         "topology_requirement_passed", True
                     ),
@@ -3989,6 +3845,7 @@ def write_summary(
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_suffix(".csv.tmp")
     fieldnames = [
+        "pre_quality_qualification_score", "contract_quality_deduction", "contract_quality_assessment",
         "task_id",
         "topology_id",
         "repeat_index",
@@ -4270,6 +4127,7 @@ def build_dpo_records(
                 passed,
                 task_context=run.task.context,
                 trajectory=trajectory_by_id[evaluation.trajectory_id],
+                threshold=quality_threshold,
             )
             if passed:
                 qualified_ids.add(evaluation.trajectory_id)
@@ -4527,6 +4385,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--fail-fast", action="store_true")
     parser.add_argument("--no-evaluate", action="store_true")
+    parser.add_argument("--frozen-contract-report", type=Path,
+                        help="单次不评分 smoke 使用已真实审查冻结的契约报告")
+    parser.add_argument("--candidate-source", type=Path, help="单次诊断使用已修好的只读主源码")
+    parser.add_argument("--candidate-source-sha256", help="诊断候选源码的预期 SHA-256")
+    parser.add_argument("--diagnostic-replay-plan", type=Path, help="T3 只读源码诊断的本地验收脚本计划")
 
     parser.add_argument("--model", default=os.getenv("AI_MODEL") or os.getenv("OPENAI_MODEL"))
     parser.add_argument(
@@ -4766,6 +4629,50 @@ async def async_main(args: argparse.Namespace) -> tuple[int, int]:
         for task in tasks
     }
     experiment_dir = args.output_dir.resolve() / args.experiment_id
+    reviewed_contract = None
+    diagnostic_source = None
+    diagnostic_replay = None
+    source_path = getattr(args, "candidate_source", None)
+    expected_source_hash = getattr(args, "candidate_source_sha256", None)
+    if source_path is not None or expected_source_hash is not None:
+        if (source_path is None or not expected_source_hash or
+                getattr(args, "frozen_contract_report", None) is None or
+                not args.tool_python or args.topologies not in (["T3"], ["T4"])):
+            raise ValueError("候选源码须同时提供 SHA-256 和已审契约，并使用 T3 或 T4 的单次 Python 工具诊断")
+        source_path = source_path.resolve()
+        if source_path.suffix.lower() != ".py" or ToolRegistry._is_sensitive_path(source_path):
+            raise ValueError("候选源码须为可读的 Python 文件")
+        source_bytes = source_path.read_bytes()
+        source_hash = hashlib.sha256(source_bytes).hexdigest()
+        if source_hash != expected_source_hash.lower():
+            raise ValueError("候选源码 SHA-256 不匹配")
+        compile(source_bytes, source_path.name, "exec")
+        diagnostic_source = (source_bytes, {
+            "filename": source_path.name, "path": str(source_path), "sha256": source_hash,
+        })
+    if getattr(args, "frozen_contract_report", None) is not None:
+        if (len(tasks) != 1 or len(args.topologies) != 1 or args.repeats != 1 or
+            not args.no_evaluate or not args.enable_tools or args.adaptive_repeats or
+            args.rubric_only or args.rescore or args.refinalize or args.regenerate_rubric or args.overwrite or
+            args.experiment_id == "default"):
+            raise ValueError("导入契约只用于一个题目、一个拓扑、一次不评分的工具 smoke，须指定新实验 ID")
+        from validate_contract_stage import load_reviewed_contract
+
+        reviewed_contract = load_reviewed_contract(args.frozen_contract_report, tasks[0], args.topologies[0])
+    replay_path = getattr(args, "diagnostic_replay_plan", None)
+    if replay_path is not None:
+        if args.topologies != ["T3"] or diagnostic_source is None or reviewed_contract is None:
+            raise ValueError("验收脚本计划只用于 T3 已审契约和只读候选源码的单次不评分诊断")
+        if ToolRegistry._is_sensitive_path(replay_path.resolve()) or replay_path.stat().st_size > 128_000:
+            raise ValueError("验收脚本计划须为非敏感本地文件且不超过128000字节")
+        from contract_facts import strict_json_loads
+        replay_bytes = replay_path.read_bytes()
+        diagnostic_replay = strict_json_loads(replay_bytes.decode("utf-8-sig"))
+        AgentNetworkRunner.validate_diagnostic_replay(
+            diagnostic_replay, diagnostic_source[1]["sha256"], reviewed_contract[1]["sha256"],
+            [case["id"] for case in reviewed_contract[0]["acceptance_cases"]],
+        )
+        experiment_dir.mkdir(parents=True, exist_ok=False)
     failures_path = experiment_dir / "failures.jsonl"
     evaluation_dir = experiment_dir / "evaluations"
     current_run_failure_count = 0
@@ -4775,6 +4682,11 @@ async def async_main(args: argparse.Namespace) -> tuple[int, int]:
         {
             "schema_version": "1",
             "experiment_id": args.experiment_id,
+            "reviewed_contract": reviewed_contract[1] if reviewed_contract else None,
+            **({"diagnostic_source": diagnostic_source[1]} if diagnostic_source else {}),
+            **({"diagnostic_replay_plan": {
+                "path": str(replay_path.resolve()), "sha256": hashlib.sha256(replay_bytes).hexdigest(),
+            }} if replay_path is not None else {}),
             "updated_at": utc_now(),
             "policy_mode": ACTIVE_POLICY.policy_mode,
             "policy_snapshot": ACTIVE_POLICY.payload(),
@@ -5117,6 +5029,9 @@ async def async_main(args: argparse.Namespace) -> tuple[int, int]:
                                 max_concurrency=args.max_concurrency,
                                 model_client=executor_client,
                                 tool_registry=task_tool_registry,
+                                reviewed_contract=reviewed_contract,
+                                **({"diagnostic_source": diagnostic_source} if diagnostic_source else {}),
+                                **({"diagnostic_replay": diagnostic_replay} if diagnostic_replay else {}),
                                 trajectory_workspace=(
                                     experiment_dir
                                     / "artifacts"
@@ -5195,7 +5110,7 @@ async def async_main(args: argparse.Namespace) -> tuple[int, int]:
                             },
                         )
                         print(f"  {topology_id}/r{repeat_index}：失败：{exc}", flush=True)
-                        if args.fail_fast:
+                        if args.fail_fast or reviewed_contract is not None:
                             raise
 
             evaluation_path = evaluation_dir / f"{task_id}.json"
